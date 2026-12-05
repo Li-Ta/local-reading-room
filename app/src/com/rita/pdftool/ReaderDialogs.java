@@ -1,6 +1,8 @@
 package com.rita.pdftool;
 
+import android.app.AlertDialog;
 import android.view.WindowManager;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -19,11 +21,8 @@ import java.io.File;
  * <h3>约定</h3>
  *
  * <ul>
- *   <li>每个方法都是 {@code static}，第一个参数固定是 {@link PdfActivity}；
- *       活动里的字段/方法为此从 {@code private} 放宽到**包内可见**（同包、同文件家族，
- *       比为了搬家去造一层回调接口更实在）。</li>
- *   <li>这里只负责「弹框 + 拿到结果」，真正的状态改动仍然发生在 {@code PdfActivity}
- *       的方法里（{@code openResolved} / {@code savePosition} / {@code applyBrightness} 等）。</li>
+ *   <li>PDF 与漫画的对话框接收 {@link PdfActivity}，通用对话框接收阅读页的宿主。</li>
+ *   <li>换卷的状态和进度由宿主更新。</li>
  *   <li>⚠️ 别在这里碰渲染线程或引擎句柄：对话框跑在主线程，碰了就是另一种 bug。</li>
  * </ul>
  */
@@ -31,6 +30,19 @@ final class ReaderDialogs {
 
     /** 纯静态工具类，不实例化 */
     private ReaderDialogs() { }
+
+    static AlertDialog offerAutoNextVolume(BaseActivity activity, File next, Runnable onConfirm) {
+        AlertDialog dialog = AppDialogs.builder(activity)
+                .setTitle("读完接下一卷")
+                .setMessage(next.getName())
+                .setPositiveButton("开启并跳到下一章", (ignored, which) -> onConfirm.run())
+                .setNegativeButton("取消", null)
+                .show();
+        Button action = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        int padding = activity.dp(14);
+        action.setPadding(padding, action.getPaddingTop(), padding, action.getPaddingBottom());
+        return dialog;
+    }
 
     static void showPassword(PdfActivity a, final String wrongHint) {
         final android.widget.EditText input = new android.widget.EditText(a);

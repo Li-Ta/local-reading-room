@@ -424,7 +424,7 @@ public class PdfActivity extends BaseActivity
 
             @Override
             public void onReachEnd() {
-                openNextVolume("已到末页");
+                openNextVolume();
             }
 
             /** 在首页还想往前翻：回到上一卷（1.9.7） */
@@ -464,14 +464,14 @@ public class PdfActivity extends BaseActivity
 
             @Override
             public void onAutoReadFinished() {
-                openNextVolume("自动阅读已到卷末");
+                openNextVolume();
             }
         });
 
         findViewById(R.id.btn_back).setOnClickListener(v -> finish());
         ReaderBottomBar.click(findViewById(R.id.btn_prev), v -> pdfView.goPage(pdfView.getCurrentPage() - 1));
         ReaderBottomBar.click(findViewById(R.id.btn_next), v -> {
-            if (pdfView.isAtVerticalEnd()) openNextVolume("已到末页");
+            if (pdfView.isAtVerticalEnd()) openNextVolume();
             else pdfView.goPage(pdfView.getCurrentPage() + 1);
         });
         ReaderBottomBar.click(findViewById(R.id.btn_first), v -> {
@@ -1606,14 +1606,23 @@ public class PdfActivity extends BaseActivity
         return Util.siblingBook(path, forward, isComicDocument() ? Prefs.SCOPE_COMIC : Prefs.SCOPE_PDF);
     }
 
-    private void openNextVolume(String endMessage) {
+    private void openNextVolume() {
         if (readStartMs <= 0 || !progressWritable || !pdfView.isPositionReady() || isFinishing() || isDestroyed()
                 || (volumeDialog != null && volumeDialog.isShowing())) return;
-        if (!Prefs.isAutoNext()) { toast(endMessage); return; }
         if (isOurCacheCopy(path)) { toast("请从书库打开原文件后再切换同目录文件"); return; }
         File next = adjacentVolume(true);
-        if (next == null) toast("已到最后一卷");
-        else switchVolume(next);
+        if (next == null) { toast("已到最后一卷"); return; }
+        if (Prefs.isAutoNext()) {
+            switchVolume(next);
+            return;
+        }
+        String opened = path;
+        volumeDialog = ReaderDialogs.offerAutoNextVolume(this, next, () -> {
+            if (readStartMs <= 0 || !progressWritable || isFinishing() || isDestroyed()
+                    || !java.util.Objects.equals(opened, path)) return;
+            Prefs.setAutoNext(true);
+            switchVolume(next);
+        });
     }
 
     void confirmSiblingVolume(boolean forward) {
@@ -1838,6 +1847,7 @@ public class PdfActivity extends BaseActivity
 
     @Override
     protected void onDestroy() {
+        if (volumeDialog != null) volumeDialog.dismiss();
         // 漏网之鱼兜底（1.13.0 每日统计）：正常退出都会经过 onPause，
         // 但「进程被系统直接回收」「Activity 被 finish 时 onPause 已被
         // 上层提前吃掉」这类情况下，最后一段时长会整段丢掉。

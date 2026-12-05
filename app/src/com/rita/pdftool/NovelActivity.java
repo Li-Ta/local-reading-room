@@ -831,9 +831,18 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     private void continueAtBookEnd() {
         if (!readerResumed) return;
         confirmBookFinished();
-        if (!Prefs.isAutoNext()) { toast("已到书末"); return; }
         File next = adjacentVolume(true);
-        if (next != null) switchVolume(next);
+        if (next == null) return;
+        if (Prefs.isAutoNext()) {
+            switchVolume(next);
+            return;
+        }
+        String opened = path;
+        volumeDialog = ReaderDialogs.offerAutoNextVolume(this, next, () -> {
+            if (!readerResumed || !loaded || isFinishing() || isDestroyed() || !opened.equals(path)) return;
+            Prefs.setAutoNext(true);
+            switchVolume(next);
+        });
     }
 
     private File adjacentVolume(boolean forward) {
@@ -1317,6 +1326,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     @Override
     protected void onDestroy() {
         if (stylePanel != null) stylePanel.dismiss();
+        if (volumeDialog != null) volumeDialog.dismiss();
         super.onDestroy();
         ui.removeCallbacks(hideBars);
         if (source != null) {
@@ -1349,6 +1359,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         super.onNewIntent(intent);
         if (intent == null) return;
         if (stylePanel != null) stylePanel.dismiss();
+        if (volumeDialog != null) volumeDialog.dismiss();
         setIntent(intent);
         stopAuto();
         // 换书前先清掉上一本留下的缓存副本（1.24.0）。
