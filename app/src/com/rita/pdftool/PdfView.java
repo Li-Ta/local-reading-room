@@ -84,12 +84,11 @@ public class PdfView extends View {
          * <p>触发点有三个，都收敛到这一个回调：
          * <ul>
          *   <li>横向模式：滑到末页后再往后滑（onFling / settleHorizontal）</li>
-         *   <li>纵向模式：从底部继续往上拉</li>
+         *   <li>纵向模式：向上滑到卷末，包括松手后的惯性滚动</li>
          *   <li>底栏「下一页」按钮停在末页时再点</li>
          * </ul>
          *
-         * <p>⚠️ 只在「用户**主动**往后翻」时回调，不能在 onPageChanged 到末页时就报
-         * ——那样每本读到最后一页都会立刻跳走，连看最后一眼的时间都没有。
+         * <p>横向翻页显示完末页后，下一次向前翻页才触发。纵向以实际滚动位置为准。
          *
          * <p>调用方决定要不要真的接下一本（看设置、看有没有下一本）。
          * 默认空实现，老调用方不用改。
@@ -562,7 +561,7 @@ public class PdfView extends View {
     float downY;
     boolean moved;
     boolean flinging;
-    private boolean startedAtVerticalEnd;
+    private boolean continueFromVerticalSwipe;
     private boolean warned = false;
     private boolean drewOnce = false;
 
@@ -847,6 +846,9 @@ public class PdfView extends View {
         // 不该被当成有效结果。
         openSeq++;
         opening = false;
+        continueFromVerticalSwipe = false;
+        scroller.forceFinished(true);
+        flinging = false;
         // 自动阅读先停（1.14.0）：它是主线程上链式 postDelayed 的，
         // 不停的话下面把 pageCount 清零之后还会有一拍打进来，
         // 虽然 isPositionReady() 会挡住，但白白多一次 post 循环。
@@ -1065,11 +1067,6 @@ public class PdfView extends View {
         if (!isPositionReady() || pageCount <= 0) {
             // 还没排版完 / 空文档：不装作开了。宿主会收到一次 false，
             // 自己决定要不要提示"页面还没准备好"。
-            if (listener != null) listener.onAutoReadChanged(false);
-            return;
-        }
-        // 已经在末页了就没有"继续"可言，直接按到底处理
-        if (!vertical && current >= pageCount - 1) {
             if (listener != null) listener.onAutoReadChanged(false);
             return;
         }
@@ -1794,8 +1791,7 @@ public class PdfView extends View {
     }
 
     boolean isAtVerticalEnd() {
-        return vertical && isPositionReady()
-                && scrollY >= Math.max(0f, contentH * scale - getHeight()) - 2f;
+        return vertical && isAtEnd();
     }
 
     // ==================== 渲染线程 ====================
@@ -2623,8 +2619,17 @@ public class PdfView extends View {
         if (flinging) {
             if (scroller.computeScrollOffset()) {
                 if (vertical) {
+                    float previousY = scrollY;
                     scrollY = scroller.getCurrY();
                     clampScroll();
+                    if (continueFromVerticalSwipe && scrollY > previousY && isAtVerticalEnd()) {
+                        continueFromVerticalSwipe = false;
+                        int finishedDocument = openSeq;
+                        // 让当前帧完成绘制，再打开下一卷。
+                        MAIN_HANDLER.post(() -> {
+                            if (finishedDocument == openSeq && !autoReading && isAtVerticalEnd()) notifyReachEnd();
+                        });
+                    }
                 } else {
                     panX = scroller.getCurrX();
                     clampPanX();
@@ -3115,12 +3120,12 @@ public class PdfView extends View {
                 if (autoReading) stopAutoRead(false);
                 downY = e.getY();
                 moved = false;
-                startedAtVerticalEnd = isAtVerticalEnd();
+                continueFromVerticalSwipe = vertical && isPositionReady();
                 armReachEndForNewGesture();
                 getParent().requestDisallowInterceptTouchEvent(true);
                 break;
             case MotionEvent.ACTION_POINTER_DOWN:
-                startedAtVerticalEnd = false;
+                continueFromVerticalSwipe = false;
                 break;
             case MotionEvent.ACTION_MOVE:
                 if (Math.abs(e.getY() - downY) > 10) moved = true;
@@ -3132,6 +3137,7 @@ public class PdfView extends View {
                 // 控件抢走焦点」时，settleHorizontal() 会真的按 22% 阈值翻页。
                 // 系统取消的正确语义是：撤销这次手势，画面弹回原页。
                 if (e.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                    continueFromVerticalSwipe = false;
                     pageScrollX = 0f;
                     invalidate();
                     getParent().requestDisallowInterceptTouchEvent(false);
@@ -3148,9 +3154,13 @@ public class PdfView extends View {
                 // 画面就停在两页中间——左右各露一半，看着像卡住了。
                 if (!vertical) {
                     settleHorizontal();
-                } else if (startedAtVerticalEnd && isAtVerticalEnd()
-                        && downY - e.getY() > 2 * ViewConfiguration.get(getContext()).getScaledTouchSlop()) {
-                    notifyReachEnd();
+                } else {
+                    int swipeThreshold = 2 * ViewConfiguration.get(getContext()).getScaledTouchSlop();
+                    continueFromVerticalSwipe &= downY - e.getY() > swipeThreshold;
+                    if (continueFromVerticalSwipe && isAtVerticalEnd()) {
+                        continueFromVerticalSwipe = false;
+                        notifyReachEnd();
+                    }
                 }
                 getParent().requestDisallowInterceptTouchEvent(false);
                 break;

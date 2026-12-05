@@ -94,7 +94,7 @@ public class NovelTextView extends View {
     /** 拖动状态 */
     private boolean dragging = false;
     private float downX, downY;
-    private boolean startedAtBookStart, startedAtBookEnd;
+    private boolean startedAtBookStart;
     /** 是否已经因为我们自己接管了手势而取消掉单击判定 */
     private boolean gestureCancelled = false;
     private final GestureDetector gestures;
@@ -803,7 +803,6 @@ public class NovelTextView extends View {
                 gestureCancelled = false;
                 stopAnimation();
                 startedAtBookStart = !horizontal && atBookStart();
-                startedAtBookEnd = !horizontal && isAtEnd();
                 break;
             case MotionEvent.ACTION_MOVE: {
                 float dx = ev.getX() - downX, dy = ev.getY() - downY;
@@ -838,7 +837,7 @@ public class NovelTextView extends View {
                     } else {
                         float dy = ev.getY() - downY;
                         float vy = velocity.getYVelocity();
-                        if (startedAtBookEnd && dy < -touchSlop * 2f && isAtEnd()) {
+                        if (dy < -touchSlop * 2f && isAtEnd()) {
                             requestNext();
                         } else if (startedAtBookStart && dy > touchSlop * 2f && atBookStart()) {
                             requestPrev();
@@ -870,7 +869,12 @@ public class NovelTextView extends View {
         int delta = y - scrollerY;
         scrollerY = y;
         scrollByDistance(delta);
-        if (!scroller.isFinished()) postInvalidateOnAnimation();
+        if (delta > 0 && isAtEnd() && listener != null) {
+            stopAnimation();
+            listener.onNextPage();
+        } else if (!scroller.isFinished()) {
+            postInvalidateOnAnimation();
+        }
     }
 
     private static float clamp01(float v) {

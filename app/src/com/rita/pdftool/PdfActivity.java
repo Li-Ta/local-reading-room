@@ -321,8 +321,7 @@ public class PdfActivity extends BaseActivity
                 if (total <= 1) pageInfo.setText("1 页");
 
                 refreshProgressUi();
-                // 自动阅读的可用性跟着页数走（1.14.0）：单页文档没有"继续"可言，
-                // 按钮压暗。换文档时也在这里复位，不用额外挂钩。
+                // 单页文档也支持自动阅读到卷末后切换下一卷。
                 refreshAutoBtn();
                 // 1.13.7：工具栏改成不透明实色后，这里不需要再「等第一页像素」。
                 // 原来的 pagePixelsReady 门闸是为了不把纯黑底采进模糊层
@@ -465,7 +464,7 @@ public class PdfActivity extends BaseActivity
 
             @Override
             public void onAutoReadFinished() {
-                if (readStartMs > 0) openNextVolume("自动阅读已到卷末");
+                openNextVolume("自动阅读已到卷末");
             }
         });
 
@@ -932,7 +931,7 @@ public class PdfActivity extends BaseActivity
      * <ul>
      *   <li>走着 —— 文字「调速」，全亮</li>
      *   <li>停着 —— 文字「自动」，全亮</li>
-     *   <li>当前模式根本没有可走的内容（单页文档 / 已经在末页）—— 文字「自动」但压暗</li>
+     *   <li>文档还未打开 —— 文字「自动」但压暗</li>
      * </ul>
      *
      * <p>压暗而不隐藏：位置固定，下次进书找得到；隐藏了会让这一行的
@@ -942,7 +941,7 @@ public class PdfActivity extends BaseActivity
         if (autoBtn == null || pdfView == null) return;
         boolean running = pdfView.isAutoReading();
         autoBtn.setText(running ? "调速" : "自动");
-        boolean usable = pdfView.getPageCount() > 1;
+        boolean usable = pdfView.getPageCount() > 0;
         autoBtn.setAlpha(usable ? 1f : 0.35f);
     }
 
@@ -1608,7 +1607,7 @@ public class PdfActivity extends BaseActivity
     }
 
     private void openNextVolume(String endMessage) {
-        if (!progressWritable || !pdfView.isPositionReady() || isFinishing() || isDestroyed()
+        if (readStartMs <= 0 || !progressWritable || !pdfView.isPositionReady() || isFinishing() || isDestroyed()
                 || (volumeDialog != null && volumeDialog.isShowing())) return;
         if (!Prefs.isAutoNext()) { toast(endMessage); return; }
         if (isOurCacheCopy(path)) { toast("请从书库打开原文件后再切换同目录文件"); return; }
@@ -1764,8 +1763,7 @@ public class PdfActivity extends BaseActivity
         pdfView.setAutoReadSpeed(Prefs.getAutoReadSpeed());
         pdfView.setAutoReading(true);
         if (!pdfView.isAutoReading()) {
-            // 没开起来：说清楚为什么，别让人以为按钮坏了
-            toast(pdfView.getPageCount() <= 0 ? "页面还没准备好" : "已经是最后一页了");
+            toast("页面还没准备好");
             return;
         }
         armAutoSleep();

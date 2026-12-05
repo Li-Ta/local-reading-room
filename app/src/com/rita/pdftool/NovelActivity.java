@@ -829,6 +829,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     }
 
     private void continueAtBookEnd() {
+        if (!readerResumed) return;
         confirmBookFinished();
         if (!Prefs.isAutoNext()) { toast("已到书末"); return; }
         File next = adjacentVolume(true);
