@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 13 themed icon with the same silhouette and open window panes. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+        android:pathData="M35.392,31.64 L67.294,25.439 C69.945,24.923,71.84,26.287,72.336,28.839 L80.006,68.3 Q80.674,71.736,77.435,72.366 L69.68,73.873 L70.577,78.487 L65.819,77.069 L61.939,80.166 L61.042,75.552 L45.041,78.663 C39.642,79.712,34.953,76.549,33.998,71.641 L28.274,42.192 C27.301,37.185,30.287,32.632,35.392,31.64 Z M52.327,40.674 C48.632,42.106,46.668,46.155,47.451,50.179 L48.519,55.677 Q48.805,57.149,50.278,56.863 L55.284,55.89 Z M55.272,40.102 C59.233,40.045,62.571,43.064,63.353,47.088 L64.422,52.585 Q64.708,54.058,63.235,54.344 L58.229,55.317 Z" />
+</vector>

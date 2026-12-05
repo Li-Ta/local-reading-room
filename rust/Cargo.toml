@@ -1,0 +1,46 @@
+[package]
+name = "pdftool-core"
+version = "1.0.0"
+edition = "2021"
+
+[lib]
+name = "pdftool_core"
+crate-type = ["cdylib"]
+
+[dependencies]
+# ⚠️ hayro 的 default-features 有三个，别只挑一个（踩过）：
+#   embed-fonts —— 内嵌字体（**必须**，否则中文/日文正文全变乱码）
+#   embed-cmaps —— 内嵌 CJK 的预定义 CMap（**必须**，见下）
+#   simd        —— NEON/SIMD 渲染加速（arm64 上明显更快）
+#
+# `embed-cmaps` 关掉会怎样：hayro-interpret 的 cmap_resolver 变成
+# `Arc::new(|_| None)`，而 font/cid.rs 里只有 Identity-H/V 硬编码可用，
+# 其余 61 个命名 CMap（UniGB-UCS2-H、90ms-RKSJ-H 等）全部解析失败 →
+# resolve_font 静默回退 Helvetica → 中文 PDF 渲染成错误字形或空白，
+# **不报错、无可诊断异常**。对中文阅读器是硬伤。
+#
+# `simd` 关掉不影响正确性，但长条漫画页渲染会慢一截。
+# 代价：.so 增加一点体积（cmaps.brotli 约 253KB + brotli 解码器）。
+hayro = { version = "=0.8.0", default-features = false,
+          features = ["embed-fonts", "embed-cmaps", "simd"] }
+jni = { version = "0.21", default-features = false }
+memmap2 = "0.9.11"
+flate2 = { version = "=1.1.10", default-features = false, features = ["rust_backend"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+# 1.14.10（H3）：从 "abort" 改成 "unwind"。
+# abort 会让 native 侧任何 panic 直接杀掉进程，Java 的 catch 拦不住；
+# unwind + JNI 入口的 catch_unwind 才能把 panic 变成「这一页失败」。
+# 代价是 .so 略大（异常展开表）。
+panic = "unwind"
+strip = true
+
+# 光栅化热路径开启 opt-level = 3，避免全局体积优化抑制 NEON/SIMD 向量化
+[profile.release.package.vello_cpu]
+opt-level = 3
+
+[profile.release.package.hayro-interpret]
+opt-level = 3

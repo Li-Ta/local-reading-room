@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/pdf_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/black">
+
+    <com.rita.pdftool.PdfView
+        android:id="@+id/pdf_view"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="阅读区域，可上下滚动翻阅" />
+
+    <!--
+      顶栏（1.11.0：LinearLayout → GlassPanel；1.13.7 起画不透明实色）
+
+      阅读器的上下栏原来是 #E6101828 这种「半透明深色」直接铺上去的，
+      透是透了，但下层内容原封不动地透出来，字飘在画面里、对比度靠运气。
+      1.11.0 的做法是让下层「糊掉」再透；1.13.7 按用户要求去掉毛玻璃，
+      改成一块恒定的暖墨实色（Glass.READER_BAR_SOLID = #1B1712）——
+      阅读页底色永远是黑、栏内文字永远是白，实色就不会出现「白底白字」。
+
+      ⚠️ 这里**必须**去掉 android:background：GlassPanel 的填充由自己的 onDraw 画，
+         留着那句实色/半透明背景，它会盖住面板自己画的圆角与描边。
+
+      GlassPanel 继承 LinearLayout，所以 PdfActivity 里
+      `private LinearLayout topBar = findViewById(R.id.top_bar)` 照旧成立。
+    -->
+    <include layout="@layout/reader_top_bar" />
+
+    <include layout="@layout/reader_bottom_bar" />
+
+    <!--
+      「正在解析…」加载层（1.14.10 / H2）。
+
+      为什么需要：打开的重活（mmap + 解析 xref/页树 + 遍历全部页尺寸）
+      从主线程挪到渲染线程之后，主线程会立刻返回——如果什么都不显示，
+      用户面对的就是「点了没反应」的黑屏。这一层从第一帧就在，解析完才消失。
+
+      ⚠️ 放在 dim_view **之前**（即下层）：两层都在同一父容器里，
+      后声明的盖在上面。加载层必须盖住 PdfView（否则黑底上什么都看不见），
+      但**不能**盖住顶栏/底栏——用户仍要能按返回键退出。
+      所以它排在顶栏之后、dim_view 之前。
+
+      clickable=true：解析期间吞掉触摸，避免用户在 pageCount 还是 0 时
+      划出各种无意义的手势。
+    -->
+    <LinearLayout
+        android:id="@+id/loading_panel"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:background="@color/page_bg"
+        android:clickable="true"
+        android:focusable="true">
+
+        <ProgressBar
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:indeterminate="true" />
+
+        <TextView
+            android:id="@+id/loading_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="正在解析…"
+            android:textSize="14sp"
+            android:textColor="@color/text_sub" />
+    </LinearLayout>
+
+    <!-- 亮度遮罩：不拦截触摸，只负责压暗画面 -->
+    <View
+        android:id="@+id/dim_view"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#000000"
+        android:alpha="0"
+        android:clickable="false"
+        android:focusable="false" />
+
+</FrameLayout>

@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme.Base" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorPrimary">@color/primary</item>
+        <item name="android:colorPrimaryDark">@color/primary_dark</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:windowBackground">@color/page_bg</item>
+        <item name="android:statusBarColor">@color/page_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">@color/page_bg</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:textColorPrimary">@color/text_main</item>
+        <item name="android:textColorSecondary">@color/text_sub</item>
+    </style>
+
+    <!-- 1.14.10：windowLightNavigationBar 是 API 27 的属性，从 Base 里挪到 values-v27，
+         否则 lint 的 NewApi 检查会报「requires API level 27 (current min is 24)」。
+         API 27+ 的两条覆盖见 res/values-v27/styles.xml。 -->
+    <style name="AppTheme.Dark.Base" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">@color/dark_primary</item>
+        <item name="android:colorPrimaryDark">@color/dark_bg</item>
+        <item name="android:colorAccent">@color/dark_accent</item>
+        <item name="android:windowBackground">@color/dark_bg</item>
+        <item name="android:statusBarColor">@color/dark_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:navigationBarColor">@color/dark_bg</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:textColorPrimary">@color/dark_text_main</item>
+        <item name="android:textColorSecondary">@color/dark_text_sub</item>
+    </style>
+
+    <style name="AppTheme" parent="AppTheme.Base" />
+    <style name="AppTheme.Dark" parent="AppTheme.Dark.Base" />
+
+    <!-- 原生弹窗各类列表、单选与自定义表单保留系统布局，共用应用色彩。 -->
+    <style name="AppDialog" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:colorControlActivated">@color/accent</item>
+        <item name="android:colorControlHighlight">@color/press_light</item>
+        <item name="android:colorBackground">@color/page_bg</item>
+        <item name="android:textColorPrimary">@color/text_main</item>
+        <item name="android:textColorSecondary">@color/text_sub</item>
+        <item name="android:backgroundDimAmount">0.38</item>
+        <item name="android:dialogPreferredPadding">22dp</item>
+    </style>
+    <style name="AppDialog.Dark" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">@color/dark_primary</item>
+        <item name="android:colorControlActivated">@color/dark_primary</item>
+        <item name="android:colorControlHighlight">@color/press_dark</item>
+        <item name="android:colorBackground">@color/dark_bg</item>
+        <item name="android:textColorPrimary">@color/dark_text_main</item>
+        <item name="android:textColorSecondary">@color/dark_text_sub</item>
+        <item name="android:backgroundDimAmount">0.48</item>
+        <item name="android:dialogPreferredPadding">22dp</item>
+    </style>
+
+    <style name="ReaderBarKey">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:gravity">center</item>
+        <item name="android:maxLines">2</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textColor">@color/white</item>
+        <item name="android:background">@drawable/press_soft</item>
+    </style>
+
+    <style name="VideoTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/black</item>
+        <item name="android:statusBarColor">@color/black</item>
+        <item name="android:navigationBarColor">@color/black</item>
+        <item name="android:colorAccent">@color/accent</item>
+    </style>
+
+    <style name="AppTheme.Full">
+        <item name="android:windowBackground">@color/black</item>
+        <item name="android:statusBarColor">@color/black</item>
+    </style>
+    <!-- Native widgets/dialog controls must match the runtime Studio palette too. -->
+    <style name="AppTheme.Studio" parent="AppTheme">
+        <item name="android:colorAccent">#5F7263</item>
+        <item name="android:colorControlActivated">#5F7263</item>
+        <item name="android:windowBackground">#E9ECE8</item>
+    </style>
+    <style name="AppTheme.Mist" parent="AppTheme">
+        <item name="android:colorAccent">#4E6E6A</item>
+        <item name="android:colorControlActivated">#4E6E6A</item>
+        <item name="android:windowBackground">#DFE6E3</item>
+    </style>
+    <style name="AppDialog.Studio" parent="AppDialog">
+        <item name="android:colorAccent">#5F7263</item>
+        <item name="android:colorControlActivated">#5F7263</item>
+    </style>
+    <style name="AppDialog.Mist" parent="AppDialog">
+        <item name="android:colorAccent">#4E6E6A</item>
+        <item name="android:colorControlActivated">#4E6E6A</item>
+    </style>
+</resources>

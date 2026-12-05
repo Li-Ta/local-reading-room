@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  阅读器工具栏按钮的按压底色（1.11.2 新增，替代 press_dark_bg）。
+
+  和旧的 press_dark_bg 的差别只有两处，但都是手感的关键：
+
+  1. **圆角 + 内缩**。旧版是一块盖满整个按钮的直角白方块，按下瞬间
+     四个直角戳到栏的边界上，看起来像选中了一块区域，不像「手指按下去」。
+     现在内缩 6dp、圆角 12dp，视觉上是手指底下浮起一小片光。
+
+  2. **淡入淡出**。旧版是 state 一变立刻切换，没有任何过渡——按下那一帧
+     白块凭空出现、抬起那一帧凭空消失，硬切最伤拟物感。这里给
+     enterFadeDuration = 90ms（和 Anim 的按下时长一致）、
+     exitFadeDuration = 180ms（比按下长，跟松手回弹的余韵对上）。
+
+  ⚠️ 透明度只取 0x1F（约 12%），不能再高：底下的玻璃本身已经是半透明白，
+  再叠一层厚的会在白页上糊成一片，反而看不出按了哪里。
+-->
+<selector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:enterFadeDuration="90"
+    android:exitFadeDuration="180">
+
+    <item android:state_pressed="true">
+        <inset
+            android:insetLeft="6dp"
+            android:insetTop="6dp"
+            android:insetRight="6dp"
+            android:insetBottom="6dp">
+            <shape android:shape="rectangle">
+                <solid android:color="#1FFFFFFF" />
+                <corners android:radius="12dp" />
+            </shape>
+        </inset>
+    </item>
+
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/transparent" />
+        </shape>
+    </item>
+</selector>

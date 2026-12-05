@@ -1,0 +1,254 @@
+package com.rita.pdftool;
+
+import android.app.Activity;
+import android.app.Dialog;
+import android.graphics.drawable.Animatable;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
+import android.os.Build;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.function.Supplier;
+import android.content.Context;
+import android.graphics.*;
+import android.view.*;
+import android.widget.*;
+
+/** Dedicated image gestures: the reading page beneath this window never receives them. */
+final class ReaderImageViewer {
+    private ReaderImageViewer() { }
+    private static final int MAX_BYTES = 16 * 1024 * 1024;
+    private static final java.util.concurrent.Executor DECODE = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "image-viewer-decode");
+        t.setDaemon(true);
+        return t;
+    });
+    private static float cachedBadgeDensity = -1f;
+    private static float cachedBadgeWidth;
+
+    static void drawBadge(Canvas canvas, Paint paint, float x, float y, float density) {
+        paint.setTypeface(Typeface.DEFAULT_BOLD);
+        paint.setTextSize(11f * density);
+        float pad = 5f * density;
+        if (density != cachedBadgeDensity) {
+            cachedBadgeDensity = density;
+            cachedBadgeWidth = paint.measureText("GIF") + 2f * pad;
+        }
+        float width = cachedBadgeWidth;
+        paint.setColor(0xCC211B16);
+        canvas.drawRoundRect(x, y, x + width, y + 19f * density, pad, pad, paint);
+        paint.setColor(Color.WHITE);
+        canvas.drawText("GIF", x + pad, y + 13.5f * density, paint);
+    }
+
+    static boolean isGif(byte[] data) {
+        return data != null && data.length >= 10 && data[0] == 'G' && data[1] == 'I' && data[2] == 'F'
+                && data[3] == '8' && (data[4] == '7' || data[4] == '9') && data[5] == 'a';
+    }
+
+    static byte[] readLimited(InputStream input, long length) throws IOException {
+        if (length > MAX_BYTES) return null;
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        for (int count; (count = input.read(buffer)) != -1;) {
+            if (out.size() > MAX_BYTES - count) return null;
+            out.write(buffer, 0, count);
+        }
+        return out.toByteArray();
+    }
+
+    static void show(Activity activity, byte[] bytes) { show(activity, null, () -> bytes); }
+
+    static void show(Activity activity, Supplier<byte[]> bytes) { show(activity, null, bytes); }
+
+    static void show(Activity activity, String suggestedName, Supplier<byte[]> bytes) {
+        Dialog dialog = new Dialog(activity, android.R.style.Theme_Material_NoActionBar_Fullscreen);
+        FrameLayout frame = new FrameLayout(activity);
+        frame.setBackgroundColor(Color.BLACK);
+        ZoomImage image = new ZoomImage(activity);
+        frame.addView(image, new FrameLayout.LayoutParams(-1, -1));
+        TextView status = Ui.text(activity, "正在加载大图…", 15, Color.WHITE);
+        status.setGravity(Gravity.CENTER);
+        frame.addView(status, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+
+        LinearLayout bar = new LinearLayout(activity);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        Button save = new Button(activity);
+        save.setText("保存到手机");
+        save.setEnabled(false);
+        save.setVisibility(View.GONE);
+        LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(-2, -2);
+        saveLp.rightMargin = Ui.dp(activity, 8);
+        bar.addView(save, saveLp);
+
+        Button close = new Button(activity);
+        close.setText("关闭大图");
+        bar.addView(close, new LinearLayout.LayoutParams(-2, -2));
+
+        FrameLayout.LayoutParams button = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+        button.topMargin = Ui.dp(activity, 8);
+        button.rightMargin = Ui.dp(activity, 8);
+        frame.addView(bar, button);
+        close.setOnClickListener(v -> dialog.dismiss());
+
+        final byte[][] loadedBytes = {null};
+        final boolean[] saving = {false};
+        save.setOnClickListener(v -> {
+            byte[] raw = loadedBytes[0];
+            if (raw == null || raw.length == 0 || saving[0]) return;
+            saving[0] = true;
+            save.setEnabled(false);
+            save.setText("保存中…");
+            Context app = activity.getApplicationContext();
+            DECODE.execute(() -> {
+                ImageExport.Result res = ImageExport.saveToGallery(app, suggestedName, raw);
+                activity.runOnUiThread(() -> {
+                    saving[0] = false;
+                    if (!activity.isDestroyed()) {
+                        Toast.makeText(activity, res.message, Toast.LENGTH_SHORT).show();
+                        if (dialog.isShowing()) {
+                            save.setEnabled(true);
+                            save.setText(res.ok ? "已保存" : "保存到手机");
+                        }
+                    }
+                });
+            });
+        });
+
+        dialog.setContentView(frame);
+        dialog.show();
+        dialog.getWindow().setLayout(-1, -1);
+        dialog.setOnDismissListener(d -> image.setImage(null));
+        DECODE.execute(() -> {
+            if (activity.isDestroyed()) return;
+            byte[] raw = null;
+            Drawable decoded = null;
+            try {
+                raw = bytes.get();
+                decoded = decode(activity, raw);
+            } catch (RuntimeException | OutOfMemoryError ignored) { }
+            final byte[] finalRaw = raw;
+            final Drawable result = decoded;
+            activity.runOnUiThread(() -> {
+                if (!dialog.isShowing() || activity.isDestroyed()) return;
+                if (result == null) status.setText("这张插图无法显示");
+                else {
+                    loadedBytes[0] = finalRaw;
+                    status.setVisibility(View.GONE);
+                    image.setImage(result);
+                    if (finalRaw != null && finalRaw.length > 0) {
+                        save.setVisibility(View.VISIBLE);
+                        save.setEnabled(true);
+                    }
+                }
+            });
+        });
+    }
+
+    private static Drawable decode(Context context, byte[] bytes) {
+        if (bytes == null || bytes.length > MAX_BYTES) return null;
+        if (isGif(bytes) && Build.VERSION.SDK_INT >= 28) {
+            try {
+                // api-guard: 28 — https://developer.android.com/reference/android/graphics/ImageDecoder
+                return android.graphics.ImageDecoder.decodeDrawable(
+                        android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes)),
+                        (decoder, info, source) -> {
+                            int width = info.getSize().getWidth(), height = info.getSize().getHeight();
+                            if (Math.max(width, height) > 1600) {
+                                double scale = 1600.0 / Math.max(width, height);
+                                decoder.setTargetSize(Math.max(1, (int) (width * scale)), Math.max(1, (int) (height * scale)));
+                            }
+                        });
+            } catch (IOException | RuntimeException ignored) { }
+        }
+        Bitmap bitmap = ThumbLoader.decodeEpubImage(bytes, 3200);
+        return bitmap == null ? null : new BitmapDrawable(context.getResources(), bitmap);
+    }
+
+    private static final class ZoomImage extends View {
+        private Drawable image;
+        private final ScaleGestureDetector pinch;
+        private final GestureDetector gestures;
+        private float zoom = 1f, x, y;
+        ZoomImage(Context context) {
+            super(context);
+            setContentDescription("图片预览，双指缩放，双击放大或还原");
+            // https://developer.android.com/reference/android/view/ScaleGestureDetector
+            pinch = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                @Override public boolean onScale(ScaleGestureDetector detector) {
+                    scale(zoom * detector.getScaleFactor(), detector.getFocusX(), detector.getFocusY());
+                    return true;
+                }
+            });
+            gestures = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
+                @Override public boolean onDown(MotionEvent e) { return true; }
+                @Override public boolean onDoubleTap(MotionEvent e) {
+                    scale(zoom > 1f ? 1f : 2.5f, e.getX(), e.getY()); return true;
+                }
+                @Override public boolean onScroll(MotionEvent a, MotionEvent b, float dx, float dy) {
+                    if (!pinch.isInProgress() && b.getPointerCount() == 1) { x -= dx; y -= dy; clamp(); invalidate(); }
+                    return true;
+                }
+            });
+        }
+        private void scale(float next, float fx, float fy) {
+            next = Math.max(1f, Math.min(6f, next));
+            float ratio = next / zoom;
+            x = fx - getWidth() / 2f - (fx - getWidth() / 2f - x) * ratio;
+            y = fy - getHeight() / 2f - (fy - getHeight() / 2f - y) * ratio;
+            zoom = next; clamp(); invalidate();
+        }
+        void setImage(Drawable next) {
+            if (image != null) {
+                if (image instanceof Animatable) ((Animatable) image).stop();
+                unscheduleDrawable(image);
+                image.setCallback(null);
+            }
+            image = next;
+            if (next != null) {
+                next.setCallback(this);
+                next.setBounds(0, 0, next.getIntrinsicWidth(), next.getIntrinsicHeight());
+                updateAnimation();
+            }
+            invalidate();
+        }
+        private void updateAnimation() {
+            if (!(image instanceof Animatable)) return;
+            if (isAttachedToWindow() && getWindowVisibility() == VISIBLE) ((Animatable) image).start();
+            else ((Animatable) image).stop();
+        }
+        @Override protected void onWindowVisibilityChanged(int visibility) {
+            super.onWindowVisibilityChanged(visibility);
+            updateAnimation();
+        }
+        @Override protected void onDetachedFromWindow() {
+            setImage(null);
+            super.onDetachedFromWindow();
+        }
+        @Override protected boolean verifyDrawable(Drawable who) { return who == image || super.verifyDrawable(who); }
+        private float fit() { return Math.min((float)getWidth() / image.getIntrinsicWidth(), (float)getHeight() / image.getIntrinsicHeight()); }
+        private void clamp() {
+            if (image == null) return;
+            float maxX = Math.max(0, (image.getIntrinsicWidth() * fit() * zoom - getWidth()) / 2);
+            float maxY = Math.max(0, (image.getIntrinsicHeight() * fit() * zoom - getHeight()) / 2);
+            x = Math.max(-maxX, Math.min(maxX, x)); y = Math.max(-maxY, Math.min(maxY, y));
+        }
+        @Override protected void onSizeChanged(int w, int h, int ow, int oh) { clamp(); }
+        @Override protected void onDraw(Canvas canvas) {
+            if (image == null) return;
+            float w = image.getIntrinsicWidth() * fit() * zoom, h = image.getIntrinsicHeight() * fit() * zoom;
+            float left = (getWidth() - w) / 2 + x, top = (getHeight() - h) / 2 + y;
+            int save = canvas.save();
+            canvas.translate(left, top);
+            float scale = fit() * zoom;
+            canvas.scale(scale, scale);
+            image.draw(canvas);
+            canvas.restoreToCount(save);
+        }
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            pinch.onTouchEvent(e); gestures.onTouchEvent(e); return true;
+        }
+    }
+}

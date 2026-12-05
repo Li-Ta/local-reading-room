@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 12+ 的备份规则。
+
+  这个 App 的立场是「纯本地、不上云」，所以备份一律排除：
+  阅读记录、扫描缓存都属于私人阅读行为的痕迹，
+  不该被系统自动传到 Google Drive 或手机厂商的云备份里。
+
+  ⚠️ 光在 manifest 上写 android:allowBackup="false" 在 Android 12+
+  还不够 —— 部分厂商 ROM 会忽略它、走 <data-extraction-rules> 那套。
+  所以两个都写，且这里显式 exclude 全部内部数据。
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <!-- 存阅读记录与设置项的 SharedPreferences -->
+        <exclude domain="sharedpref" path="." />
+        <!-- 扫描缓存、临时副本 -->
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="external" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="external" path="." />
+    </device-transfer>
+</data-extraction-rules>

@@ -1,0 +1,60 @@
+# ===== Rust 编译与测试缓存（不入库，可重新生成）=====
+rust/target/
+
+# ===== Android 构建产物 =====
+app/build/
+
+# 根 build/ 存放依赖下载缓存、设计预览和本地验收记录；APK 构建输出仍在 app/build/
+build/
+
+# ===== 分发目录（APK 每次重新打包都会变，靠 build.sh 生成，不入库）=====
+dist/*.apk
+dist/SHA256.txt
+
+# ===== build.sh 自动生成的 NDK 路径配置 =====
+# 含本机绝对路径（C:/Android/Sdk/...），每次跑 build.sh 都会重新生成
+rust/.cargo/config.toml
+
+# ===== 调试截图 / 真机验收产物（不入库，只留在本机看）=====
+_shots/
+_v5/
+app/build/gen/
+ui.xml
+
+# 截图一律不入库，但**资源目录里的 png 必须放行**。
+#
+# ⚠️ 这里原来是一条裸的 `*.png`，会连 app/res/**/*.png 一起忽略。
+# 已有的 5 个 ic_launcher.png 因为早就被跟踪所以没受影响，
+# 但**任何新加的 png 资源都进不了仓库**，而且 git 只打一行 hint，
+# 在成堆的输出里极容易漏掉 —— 典型后果是「换了图标、构建正常、
+# 提交上去发现资源没跟上去」。tools/make_icons.py /
+# make_adaptive_icon.py 生成的正是这类文件。
+*.png
+!app/res/**/*.png
+
+# ===== 签名密钥（1.14.10 / M7）=====
+# 原来 app/debug.keystore 是入库的。拿到仓库的人可以用同一张证书签一个
+# 「升级包」，Android 认为签名一致会允许覆盖安装 —— 自用影响有限，
+# 但仓库一旦分享/上云就是真实的供应链口子。
+#
+# 现在：文件留在本机（不动它，已装设备的升级路径不受影响），
+# 只是不再进仓库。口令改从环境变量读（见 pack.py）。
+app/debug.keystore
+*.keystore
+*.jks
+
+# ===== 系统/编辑器杂项 =====
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.vscode/
+.idea/
+third_party/unrar/out/
+
+# ===== Python 测试缓存 =====
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/

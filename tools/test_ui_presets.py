@@ -1,0 +1,146 @@
+"""Source-contract guards for native UI integration; complements JVM and phone tests."""
+from pathlib import Path
+import re
+import unittest
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / 'app/src/com/rita/pdftool'
+class PresetUiContracts(unittest.TestCase):
+    def read(self, name): return (SRC / (name + '.java')).read_text(encoding='utf-8')
+    def method(self, source, name):
+        start = source.index(name + '(')
+        start = source.index('{', start)
+        depth = 1; end = start + 1
+        while depth:
+            if source[end] == '{': depth += 1
+            if source[end] == '}': depth -= 1
+            end += 1
+        return source[start:end]
+    def test_preset_panel_only_applies_one_preference(self):
+        source = self.read('PresetPanel')
+        self.assertEqual(re.findall(r'Prefs\.(\w+)\(', source), ['setUiPreset'])
+        self.assertIn('if (selected) return;', source)
+        self.assertIn('host.recreateAppearance()', source)
+    def test_player_manual_lock_does_not_block_auto_next(self):
+        source = self.read('VideoActivity')
+        body = self.method(source[source.index('private void switchEpisode'):], 'switchEpisode')
+        self.assertNotRegex(body, r'if\s*\([^)]*locked')
+        self.assertIn('if (!locked) switchEpisode(previous, true)', source)
+        self.assertIn('if (!locked) switchEpisode(next, true)', source)
+    def test_episode_controls_share_factory_and_dimensions(self):
+        source = self.read('VideoActivity')
+        for name in ['previousButton','play','nextButton']:
+            self.assertRegex(source, name + r' = key\(')
+        self.assertIn('new TextView[]{previousButton, play, nextButton}', source)
+        self.assertIn('if (landscape) lp.width = dp(60)', source)
+        self.assertIn('dp(48), weighted ? 1f', source)
+    def test_fullscreen_landscape_keeps_aspect(self):
+        source = self.read('VideoActivity')
+        self.assertIn('ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE', source)
+        self.assertIn('w / (double) h > aspect', source)
+        self.assertIn('FLAG_FULLSCREEN', source)
+        self.assertIn('android:screenOrientation="sensorLandscape"', (ROOT/'app/AndroidManifest.xml').read_text(encoding='utf-8'))
+    def test_boundaries_disable_not_wrap(self):
+        source = self.read('VideoActivity')
+        directory = self.read('VideoDirectory')
+        self.assertIn('i > 0', directory)
+        self.assertIn('i + 1 < files.size()', directory)
+        self.assertIn('VideoDirectory.neighbors(', source)
+        self.assertIn('!loadingNeighbors && previous != null', source)
+        self.assertIn('!loadingNeighbors && next != null', source)
+    def test_shell_reuses_records_and_authorized_indexes(self):
+        source = self.read('WorkspaceView')
+        self.assertIn('Prefs.splitPathList(raw[scope])', source)
+        self.assertIn('ScanCache.load(', source)
+        self.assertIn('Prefs.isExcluded(path, scope)', source)
+        self.assertIn('appendRows(40)', source)
+        self.assertNotIn('takePersistableUriPermission', source)
+        self.assertNotIn('.clear().apply()', source)
+    def test_home_video_artwork_uses_video_thumbnail_loader(self):
+        source = self.read('WorkspaceView')
+        resume = self.method(source[source.index('private void addResume'):], 'addResume')
+        artwork = self.method(source[source.index('private FrameLayout artwork'):], 'artwork')
+        self.assertIn('artwork(item,', resume)
+        self.assertIn('box.addView(fallback,', artwork)
+        self.assertRegex(artwork, r'if \(item\.video != null\)\s*\{[^}]*'
+                                  r'VideoThumbnails\.bind\(image, item\.video\.uri, 0, videoSettings\.thumbnails\(\)\)')
+        self.assertIn('else if (item.path != null', artwork)
+        self.assertIn('ThumbLoader.load(item.path,', artwork)
+    def test_home_video_action_respects_resume_setting(self):
+        source = self.read('WorkspaceView')
+        resume = self.method(source[source.index('private void addResume'):], 'addResume')
+        self.assertIn('videoSettings.resume()', resume)
+        self.assertIn('"从头播放 →"', resume)
+    def test_end_relayout_only_notifies_at_final_position(self):
+        source = self.read('NovelTextView')
+        rebuild = self.method(source[source.index('private void rebuildLayout'):], 'rebuildLayout')
+        self.assertIn('if (end) goToChapterEnd();\n        else seekDisplayChar(anchor, lineFraction);', rebuild)
+    def test_state_and_async_results_are_guarded(self):
+        source = self.read('WorkspaceView')
+        for name in ['destination','format','legacy','legacyTab','scroll','query','allRecent']:
+            self.assertIn('workspace.'+name, source)
+        self.assertIn('token != generation || detached', source)
+        self.assertIn('target == scroll', source)
+    def test_readers_follow_preset_without_replacing_paper(self):
+        for name in ['PdfActivity', 'NovelActivity']:
+            self.assertIn('ReaderTopBar.applySurface(', self.read(name))
+        self.assertIn('Palette.cardBg(bar.getContext())', self.read('ReaderTopBar'))
+        self.assertIn('Palette.primary(key.getContext())', self.read('ReaderBottomBar'))
+        self.assertNotIn('#FFE2AE85', (ROOT/'app/res/layout/reader_bottom_bar.xml').read_text(encoding='utf-8'))
+        self.assertIn('paper.background', self.read('NovelTextView'))
+    def test_dialogs_keep_transport_visible(self):
+        source = self.read('VideoActivity')
+        self.assertIn('openDialogs++', source)
+        self.assertIn('openDialogs == 0', source)
+        self.assertIn('Math.max(0, openDialogs - 1)', source)
+    def test_original_motion_does_not_replace_control_semantics(self):
+        self.assertNotIn('轻量交互动效', self.read('MoreView'))
+        self.assertNotIn('interaction_motion', self.read('Prefs'))
+        nav = self.read('WorkspaceNav')
+        self.assertIn('setSelected(i == index)', nav)
+        self.assertIn('!PageMotion.animatorsEnabled()', nav)
+        self.assertNotIn('Prefs.', nav)
+        self.assertIn('sheen.draw(canvas, bounds, radius,', nav)
+        reader = self.read('ReaderFavorite')
+        self.assertIn('if (added) pulse.play(); else pulse.stop();', reader)
+        self.assertIn('changed && history.isFavorite(uri)', self.read('VideoActivity'))
+        motion = self.read('PageMotion')
+        self.assertIn('Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled()', motion)
+        self.assertIn('if (!animatorsEnabled() || !button.isAttachedToWindow()', motion)
+        self.assertNotIn('Prefs.', motion)
+        self.assertIn('overlay.remove(ring)', motion)
+        self.assertNotIn('setOnTouchListener', motion)
+
+    def test_sheen_reaches_controls_outside_main_navigation(self):
+        workspace = self.read('WorkspaceView')
+        self.assertIn('render(SelectionMotion.FORMAT);', workspace)
+        self.assertIn('PageMotion.tapAfterLayout(chip, Palette.onPrimary(host));', workspace)
+        self.assertIn('PageMotion.click(t, v -> action.run());', workspace)
+        self.assertIn('PageMotion.click(label, v -> select.accept(index));', self.read('RecentShelfChrome'))
+        self.assertIn('PageMotion.click(row, l);', self.read('MoreView'))
+        self.assertIn('PageMotion.stagger(body, 0);', self.read('MoreView'))
+        self.assertIn('PageMotion.click(key, Palette.primary(key.getContext()), action);', self.read('ReaderBottomBar'))
+        for reader in ('PdfActivity', 'NovelActivity'):
+            self.assertIn('ReaderBottomBar.click(findViewById(R.id.btn_next),', self.read(reader))
+        self.assertIn('if (v != favorite) PageMotion.tap(v,', self.read('VideoActivity'))
+        self.assertIn('PageMotion.click(go, actionInk, v -> open(item));', workspace)
+        self.assertIn('PageMotion.click(tab, v ->', self.read('LibraryToolbar'))
+
+    def test_home_opens_files_from_header(self):
+        source = self.read('WorkspaceView')
+        self.assertIn('headerButton(R.drawable.ic_import, "打开本地文件"', source)
+        self.assertIn('else host.chooseLocalFile();', source)
+        self.assertNotIn('importFloat', source)
+
+    def test_novel_panel_uses_existing_reading_position(self):
+        source = self.read('NovelStylePanel')
+        self.assertIn('reader.previewStyle(anchor)', source)
+        self.assertIn('else reader.applyPaper(paper);', source)
+        self.assertIn('stylePanel.showInline(findViewById(R.id.reader_style_slot)', self.read('NovelActivity'))
+        self.assertIn('Prefs.saveNovelBookStyle(path, draft())', source)
+
+    def test_play_pulse_does_not_change_control_bounds(self):
+        source = self.read('ControlPulse')
+        self.assertIn('canvas.drawRoundRect(', source)
+        self.assertNotIn('setTranslationY(', source)
+
+if __name__ == '__main__': unittest.main(verbosity=2)

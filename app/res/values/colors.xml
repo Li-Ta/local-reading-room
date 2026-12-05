@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Default resource palette matches GROVE. Runtime preset colors are in UiPreset / Palette. -->
+
+    <color name="primary">#5C7A57</color>
+    <color name="primary_dark">#3E5A3C</color>
+
+    <color name="accent">#5C7A57</color>
+    <color name="primary_tint">#DEE8D1</color>
+
+    <color name="page_bg">#F2EFE3</color>
+    <color name="card_bg">#FBF9EF</color>
+    <color name="divider">#E3DCC6</color>
+
+    <color name="text_main">#2E352D</color>
+    <color name="text_sub">#666C5F</color>
+    <color name="text_tab_normal">#666C5F</color>
+
+    <color name="dark_bg">#1D211D</color>
+    <color name="dark_card">#262B25</color>
+    <color name="dark_primary">#9DBE93</color>
+    <color name="dark_text_main">#DCE1D2</color>
+    <color name="dark_text_sub">#98A08E</color>
+    <color name="dark_tint">#33402F</color>
+
+    <color name="white">#ffffff</color>
+    <color name="black">#000000</color>
+    <color name="transparent">#00000000</color>
+    <color name="press_light">#14000000</color>
+    <color name="press_dark">#22ffffff</color>
+
+    <color name="icon_placeholder">#666C5F</color>
+
+    <color name="sel_row_bg">#DEE8D1</color>
+
+    <color name="dark_divider">#383D35</color>
+    <color name="dark_sel_row_bg">#33402F</color>
+    <color name="dark_thumb_bg">#33402F</color>
+
+    <color name="dark_accent">#9DBE93</color>
+
+    <color name="dark_icon_placeholder">#98A08E</color>
+
+    <color name="on_primary">#FDFCF3</color>
+    <color name="dark_on_primary">#1E241C</color>
+
+    <color name="badge_new_bg">#B03A28</color>
+
+</resources>

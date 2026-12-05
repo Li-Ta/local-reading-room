@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 多选模式的勾选图标 id -->
+    <item name="sel_check" type="id" />
+    <!-- 九宫格里的阅读进度小字 -->
+    <item name="grid_progress" type="id" />
+    <!-- 封面左上角的「新」角标（1.22.0） -->
+    <item name="badge_new" type="id" />
+    <!-- 漫画列表行右侧的「›」展开箭头（1.22.0 复用改 findViewById） -->
+    <item name="chevron" type="id" />
+    <!-- 在同一个控件上重播微光时，取消上一条动画。 -->
+    <item name="page_motion_sweep" type="id" />
+    <item name="shelf_progress_bar" type="id" />
+</resources>

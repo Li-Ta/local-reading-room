@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 主题图标层（Android 13+ / API 33）。
+     单独放 -v33 而不是塞进 -v26：<monochrome> 是 13 才加的标签，
+     放在 v26 里虽然旧系统通常忽略，但没必要给老机型留隐患。 -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_background" />
+    <foreground android:drawable="@drawable/ic_launcher_foreground" />
+    <monochrome android:drawable="@drawable/ic_launcher_monochrome" />
+</adaptive-icon>

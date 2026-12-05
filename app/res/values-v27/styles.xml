@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  API 27+ 才有 windowLightNavigationBar（导航栏浅色图标）。
+  放在这里而不是 values/styles.xml，是因为 minSdk 是 24，
+  基础目录里出现 API 27 的属性会被 lint 的 NewApi 判为错误（1.14.10 拆出来）。
+
+  只覆盖需要加属性的那两个主题，其余项继承 AppTheme.Base / AppTheme.Dark.Base。
+-->
+<resources>
+    <style name="AppTheme" parent="AppTheme.Base">
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+
+    <style name="AppTheme.Dark" parent="AppTheme.Dark.Base">
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>

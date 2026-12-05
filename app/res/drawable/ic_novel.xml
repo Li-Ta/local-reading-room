@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  小说页底栏图标（1.23.0）。
+
+  风格照 ic_comic.xml / ic_home.xml：24dp viewport、单色 path、fillColor 固定黑
+  （实际着色由 ImageView 的 tint/ColorFilter 负责）。
+
+  形状选「一本摊开的书 + 中间书脊」：与 ic_comic（四宫格）和 ic_home（房子）
+  同一识别粒度——都是「一眼能认出的实物轮廓」，不用文字标签也能区辨。
+  刻意不用「A/文」这种字形图标：中文界面里字形图标和小字标签
+  （底栏标题「小说」）会重复表达，反而显得挤。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <!-- 左页 -->
+    <path android:fillColor="#FF000000"
+        android:pathData="M12,5.4 C10.2,4.3 7.6,3.9 4.6,4.1 C4.1,4.1 3.8,4.5 3.8,5 L3.8,18.3 C3.8,18.9 4.2,19.3 4.8,19.3 C7.4,19.1 9.9,19.5 12,20.6 L12,5.4 Z" />
+    <!-- 右页 -->
+    <path android:fillColor="#FF000000"
+        android:pathData="M12,5.4 C13.8,4.3 16.4,3.9 19.4,4.1 C19.9,4.1 20.2,4.5 20.2,5 L20.2,18.3 C20.2,18.9 19.8,19.3 19.2,19.3 C16.6,19.1 14.1,19.5 12,20.6 L12,5.4 Z" />
+</vector>

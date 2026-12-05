@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  小说阅读页布局（1.23.0）。
+
+  结构与 activity_pdf.xml 刻意保持一致：同样的 FrameLayout 根、
+  同样的顶部/底部 GlassPanel、同样的加载层顺序。
+  差异只有正文控件：这里是自绘文字的 NovelTextView，
+  而不是渲染位图的 PdfView（原因见 NovelTextView 的类注释）。
+
+  ⚠️ 加载层必须排在顶栏之后、正文之上：解析（尤其是 epub 解 zip）可能要几百毫秒，
+      期间不能让用户面对空白屏，但也不能挡住返回键。
+-->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/novel_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/page_bg">
+
+    <com.rita.pdftool.NovelTextView
+        android:id="@+id/novel_view"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:paddingLeft="26dp"
+        android:paddingRight="26dp"
+        android:paddingTop="56dp"
+        android:paddingBottom="24dp" />
+
+    <!--
+        亮度遮罩（1.24.0）：与 activity_pdf.xml 的 dim_view 同一做法。
+        ⚠️ 位置必须在正文之后、上下栏之前：它只压正文，不能把工具栏一起调暗
+           （否则用户调低亮度后连按钮都找不到，就没法再调回来）。
+    -->
+    <View
+        android:id="@+id/dim_view"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#000000"
+        android:clickable="false"
+        android:focusable="false"
+        android:alpha="0" />
+
+    <TextView
+        android:id="@+id/novel_corner_progress"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="16dp"
+        android:layout_marginBottom="4dp"
+        android:paddingStart="11dp"
+        android:paddingEnd="11dp"
+        android:paddingTop="5dp"
+        android:paddingBottom="5dp"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:textSize="11sp"
+        android:visibility="invisible" />
+
+    <!-- 顶栏：返回 / 标题 / 收藏 / 菜单 -->
+    <include layout="@layout/reader_top_bar" />
+
+    <include layout="@layout/reader_bottom_bar" />
+
+    <!-- 加载层：解析 epub / 读 txt 期间挡住正文 -->
+    <LinearLayout
+        android:id="@+id/loading_panel"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:background="@color/page_bg"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone">
+
+        <ProgressBar
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:indeterminate="true" />
+
+        <TextView
+            android:id="@+id/loading_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="正在打开…"
+            android:textSize="14sp"
+            android:textColor="@color/text_sub" />
+    </LinearLayout>
+</FrameLayout>

@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.rita.pdftool"
+    android:versionCode="170"
+    android:versionName="1.24.58">
+
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
+
+    <!-- 存储：Android 11+ 走「所有文件访问」，10 及以下走运行时读权限。
+         不需要 WRITE_EXTERNAL_STORAGE —— 全工程的写入都发生在自己的
+         cacheDir / filesDir（临时副本、缩略图、扫描缓存），
+         从不往公共目录写东西（1.9.6 逐个写点核过）。
+         从打开的 PDF 读字节不需要写权限，读权限就够了。 -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <!-- Video picture gestures adjust STREAM_MUSIC, not ringtone or system brightness. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" xmlns:tools="http://schemas.android.com/tools" />
+
+    <!-- 刻意不声明 INTERNET / CAMERA / WRITE_EXTERNAL_STORAGE：
+         前两个全工程零调用（1.9.5 清理时逐词核过），
+         第三个写入目标全在应用私有目录（1.9.6 核过）。
+         少要一个敏感权限，装给别人的包才不会被系统标成「可疑」。 -->
+
+    <application
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:theme="@style/AppTheme"
+        android:largeHeap="true"
+        android:hardwareAccelerated="true"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules">
+        <!-- ⚠️ 原本这里有 android:requestLegacyExternalStorage="true"，
+             1.14.10（L1）删掉：该属性只在 targetSdk <= 29 时有效，
+             本工程 targetSdk 是 34，它早已是死属性 ——
+             留着只会误导后来人以为「还在走 legacy 存储」，
+             真实路径是 MANAGE_EXTERNAL_STORAGE（见上方 uses-permission）。 -->
+        <!-- allowBackup=false：阅读记录/收藏/书签是私人内容，
+             不该被系统自动传到 Google Drive / 厂商云备份。
+             这个 App 号称「纯本地」，那备份也一并关掉才名副其实。
+             dataExtractionRules 供 Android 12+ 用（见 res/xml/）。 -->
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".PdfActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:theme="@style/AppTheme.Full">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:mimeType="application/pdf" />
+                <!-- 1.15.0：漫画容器也从文件管理器直接打开 -->
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/x-cbz" />
+                <data android:mimeType="application/vnd.comicbook+zip" />
+                <data android:mimeType="application/x-7z-compressed" />
+                <data android:mimeType="application/x-rar-compressed" />
+                <data android:mimeType="application/vnd.rar" />
+            </intent-filter>
+        </activity>
+
+        <!--
+          小说阅读页（1.23.0）。
+
+          单独的 Activity，不复用 PdfActivity：正文控件是自绘文字的
+          NovelTextView，与渲染位图的 PdfView 没有共享状态（原因见
+          NovelTextView 的类注释）。两个 Activity 各自持一套上下栏，
+          互不影响。
+
+          intent-filter 只认纯文本与 epub：
+          text/plain 覆盖面偏宽（.md/.log/.csv 都算），但这正是「用同一个
+          阅读器打开任意文本」应有的行为——扫描列表那边仍然只列
+          .txt / .epub（见 NovelSource.NOVEL_EXT），两条路径不冲突：
+          列表是「我主动挑出来的书」，filter 是「别的应用让我打开这个文件」。
+        -->
+        <activity
+            android:name=".NovelActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:theme="@style/AppTheme.Full">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="application/epub+zip" />
+            </intent-filter>
+            <!--
+              1.24.0：补一条「按后缀认」的过滤器。
+
+              为什么必须单开一条 filter 而不是把 pathPattern 塞进上面那条：
+              `<data>` 的属性是**合并成集合**再匹配的（scheme/host/path/mimeType
+              各自成集，intent 必须每一项都命中集合里某个值）。把 file+pathPattern
+              混进带 mimeType 的 filter 里，结果是「必须同时有 type 又名 .txt」
+              —— 而 file:// 的 Intent 通常**不带** type，反而一条都匹配不上。
+              分开写，两条互为补充：带 MIME 的走上面，只带后缀的走下面。
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="file" android:host="*" />
+                <data android:pathPattern=".*\\.txt" />
+                <data android:pathPattern=".*\\.TXT" />
+                <data android:pathPattern=".*\\.epub" />
+                <data android:pathPattern=".*\\.EPUB" />
+            </intent-filter>
+        </activity>
+
+        <activity android:name=".VideoActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:screenOrientation="sensorLandscape" android:theme="@style/VideoTheme" />
+
+    </application>
+</manifest>
+
