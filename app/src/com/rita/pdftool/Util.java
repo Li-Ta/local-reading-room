@@ -517,14 +517,18 @@ public class Util {
      * @return 相邻的 PDF；没有（已是首/末本，或目录读不出来）返回 null
      */
     public static File siblingPdf(String path, boolean forward) {
-        return siblingBook(path, forward, false, f -> true);
+        return siblingBook(path, forward, Prefs.SCOPE_PDF, f -> true);
     }
 
     public static File siblingComic(String path, boolean forward) {
-        return siblingBook(path, forward, true, f -> true);
+        return siblingBook(path, forward, Prefs.SCOPE_COMIC, f -> true);
     }
 
-    static File siblingBook(String path, boolean forward, boolean comic, java.util.function.Predicate<File> visible) {
+    static File siblingBook(String path, boolean forward, int scope) {
+        return siblingBook(path, forward, scope, file -> !Prefs.isExcluded(file.getAbsolutePath(), scope));
+    }
+
+    static File siblingBook(String path, boolean forward, int scope, java.util.function.Predicate<File> visible) {
         if (path == null) return null;
         try {
             File cur = new File(path);
@@ -548,26 +552,25 @@ public class Util {
             File[] kids = dir.listFiles();
             if (kids == null || kids.length == 0) return null;
 
-            // 只收 PDF，按自然序排好
-            List<File> pdfs = new ArrayList<>();
+            List<File> books = new ArrayList<>();
             for (File f : kids) {
                 String n = f.getName();
-                if (n.startsWith(".")) continue;               // 跳过隐藏文件
-                boolean valid = comic ? (f.isFile() && isComicContainerName(n)) || ImageFolder.isComicFolder(f)
-                        : f.isFile() && isPdfName(n);
+                if (n.startsWith(".")) continue;
                 if (isCacheCopyName(n)) continue;
-                if (!valid || !visible.test(f)) continue;
-                pdfs.add(f);
+                boolean valid = scope == Prefs.SCOPE_COMIC
+                        ? (f.isFile() && isComicContainerName(n)) || ImageFolder.isComicFolder(f)
+                        : f.isFile() && (scope == Prefs.SCOPE_NOVEL ? isNovelName(n) : isPdfName(n));
+                if (valid && visible.test(f)) books.add(f);
             }
-            if (pdfs.size() < 2) return null;
-            pdfs.sort((a, b) -> naturalCompare(a.getName(), b.getName()));
+            if (books.size() < 2) return null;
+            books.sort((a, b) -> naturalCompare(a.getName(), b.getName()));
 
             // 定位当前文件。⚠️ 用绝对路径比对，不能只比文件名：
             // 同名文件在不同目录、或大小写不一致的存储上会认错。
             String curAbs = cur.getAbsolutePath();
             int idx = -1;
-            for (int i = 0; i < pdfs.size(); i++) {
-                if (pdfs.get(i).getAbsolutePath().equals(curAbs)) {
+            for (int i = 0; i < books.size(); i++) {
+                if (books.get(i).getAbsolutePath().equals(curAbs)) {
                     idx = i;
                     break;
                 }
@@ -575,8 +578,8 @@ public class Util {
             if (idx < 0) return null;          // 当前文件不在这个列表里（被删了/路径不规范）
 
             int target = idx + (forward ? 1 : -1);
-            if (target < 0 || target >= pdfs.size()) return null;
-            return pdfs.get(target);
+            if (target < 0 || target >= books.size()) return null;
+            return books.get(target);
         } catch (Throwable t) {
             return null;                        // 权限、IO 异常都不该让阅读器崩
         }

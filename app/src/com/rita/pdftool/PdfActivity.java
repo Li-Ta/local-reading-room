@@ -431,14 +431,14 @@ public class PdfActivity extends BaseActivity
              */
             @Override
             public void onReachEnd() {
-                if (isFinishing() || isDestroyed()) return;
+                if (!progressWritable || isFinishing() || isDestroyed()) return;
                 boolean auto = Prefs.isAutoNext();
                 if (isComicDocument()) {
-                    if (auto) confirmComicVolume(true);
-                    else toast("已到末页，可从菜单选择下一卷");
+                    if (auto) confirmSiblingVolume(true);
+                    else toast("已到末页，可从定位选择下一卷");
                     return;
                 }
-                File next = adjacent(false, true);
+                File next = adjacentVolume(true);
                 if (next == null) {
                     // 已经是这个目录的最后一本
                     toast(auto ? "已经是最后一本了" : "已到末页");
@@ -460,46 +460,26 @@ public class PdfActivity extends BaseActivity
                     toast("再滑一次接下一本：" + next.getName());
                     return;
                 }
-                // ⚠️ 先存位置再换书：不然上一本的「读到最后」没记进进度
-                savePosition();
                 toast("接着读：" + next.getName());
-                // 走 openResolved 而不是重开 Activity：重开会闪一下白屏，
-                // 用同一个 PdfActivity 换文件更快，也不打断阅读时长计时。
-                //
-                // ⚠️ 顺序很重要：先结算时长，再改 path。
-                // settleReadSeconds() 是把「从上次结算到现在」这段算给**当前 path**，
-                // 所以要趁 path 还是旧书时调；改完 path 后 openResolved 里会再调一次，
-                // 那次因为 readStartMs 已刷新，只会重新开始计时、不会重复记账。
-                settleReadSeconds();
-                path = next.getAbsolutePath();
-                pendingPassword = null;
-                lowMemoryHintShown = false;   // 1.24.18：换书后重新允许内存提示
-                openResolved(path);
+                switchVolume(next);
             }
 
             /** 在首页还想往前翻：回到上一卷（1.9.7） */
             @Override
             public void onReachStart() {
-                if (isFinishing() || isDestroyed()) return;
+                if (!progressWritable || isFinishing() || isDestroyed()) return;
                 if (!Prefs.isAutoNext()) {
                     toast("已到首页");
                     return;
                 }
-                if (isComicDocument()) { confirmComicVolume(false); return; }
-                File prev = adjacent(false, false);
+                if (isComicDocument()) { confirmSiblingVolume(false); return; }
+                File prev = adjacentVolume(false);
                 if (prev == null) {
                     toast("已经是第一本了");
                     return;
                 }
-                // 换书（往回也一样）→ 丢掉上一本那半次「末页越界」确认（1.14.16）
-                reachEndGate.disarm();
-                savePosition();
                 toast("回到上一卷：" + prev.getName());
-                settleReadSeconds();          // ← 先结算给「旧的 path」
-                path = prev.getAbsolutePath();
-                pendingPassword = null;
-                lowMemoryHintShown = false;   // 1.24.18：换书后重新允许内存提示
-                openResolved(path);
+                switchVolume(prev);
             }
 
             /**
@@ -1629,7 +1609,7 @@ public class PdfActivity extends BaseActivity
     }
 
     private float[] jumpReturn;
-    private android.app.AlertDialog comicVolumeDialog;
+    private android.app.AlertDialog volumeDialog;
 
     void showReaderGifs(int page, boolean showEmpty) {
         boolean comic = isComicDocument();
@@ -1671,27 +1651,33 @@ public class PdfActivity extends BaseActivity
         return path != null && (Util.isComicContainerName(path) || new File(path).isDirectory());
     }
 
-    private File adjacent(boolean comic, boolean forward) {
-        int scope = comic ? Prefs.SCOPE_COMIC : Prefs.SCOPE_PDF;
-        return Util.siblingBook(path, forward, comic, file -> !Prefs.isExcluded(file.getAbsolutePath(), scope));
+    private File adjacentVolume(boolean forward) {
+        return Util.siblingBook(path, forward, isComicDocument() ? Prefs.SCOPE_COMIC : Prefs.SCOPE_PDF);
     }
 
-    void confirmComicVolume(boolean forward) {
-        if (!isComicDocument() || (comicVolumeDialog != null && comicVolumeDialog.isShowing())) return;
-        File candidate = adjacent(true, forward);
+    void confirmSiblingVolume(boolean forward) {
+        if (!progressWritable || (volumeDialog != null && volumeDialog.isShowing())) return;
+        if (isOurCacheCopy(path)) { toast("请从书库打开原文件后再切换同目录文件"); return; }
+        File candidate = adjacentVolume(forward);
         String direction = forward ? "下一卷" : "上一卷";
         if (candidate == null) { toast("没有" + direction); return; }
         String opened = path;
-        comicVolumeDialog = AppDialogs.builder(this).setTitle(direction)
+        volumeDialog = AppDialogs.builder(this).setTitle(direction)
                 .setMessage(candidate.getName())
                 .setPositiveButton("打开", (dialog, which) -> {
-                    if (!java.util.Objects.equals(opened, path) || !candidate.exists()) return;
-                    savePosition();
-                    settleReadSeconds();
-                    path = candidate.getAbsolutePath();
-                    pendingPassword = null;
-                    openResolved(path);
+                    if (progressWritable && java.util.Objects.equals(opened, path)) switchVolume(candidate);
                 }).setNegativeButton("取消", null).show();
+    }
+
+    private void switchVolume(File candidate) {
+        if (!candidate.canRead()) { toast("无法读取：" + candidate.getName()); return; }
+        reachEndGate.disarm();
+        savePosition();
+        settleReadSeconds();
+        path = candidate.getAbsolutePath();
+        pendingPassword = null;
+        lowMemoryHintShown = false;
+        openResolved(path);
     }
 
     void jumpWithReturn(int page) {

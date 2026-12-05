@@ -199,10 +199,9 @@ final class PdfGestures {
             if (v.scaleDetector.isInProgress() || e1 == null) return false;
             if (v.vertical) {
                 int maxY = (int) Math.max(0, v.contentH * v.scale - v.getHeight());
-                if (maxY <= 0) return false;
                 // 已经在底部还继续往上拉 = 想继续读（1.9.7）。
-                // 判据：手指往上甩（vy<0）且滚动量已经贴住 maxY。
-                if (vy < -700 && v.scrollY >= maxY - 2f) {
+                // 单页完整显示时 maxY 为零，仍可以接下一卷。
+                if (v.isPositionReady() && vy < -700 && v.scrollY >= maxY - 2f) {
                     v.notifyReachEnd();
                     // 🔴 通知完必须**立刻 return**（1.9.8 补，与 goPage 同一个坑）。
                     //
@@ -215,6 +214,7 @@ final class PdfGestures {
                     // 设置的恢复位置 —— 用户看到「接续后画面自己滚走」。
                     return true;          // 手势已被消费，换书后不该再 fling
                 }
+                if (maxY <= 0) return false;
                 v.flinging = true;
                 v.scroller.fling(0, (int) v.scrollY, 0, (int) -vy, 0, 0, 0, maxY);
                 v.postInvalidateOnAnimation();

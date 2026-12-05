@@ -72,6 +72,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     private String titleOverride = null;
     private boolean loaded = false;
     private boolean readToEnd;
+    private AlertDialog volumeDialog;
     private ReaderFavorite favorite;
     private ReaderChromeLock chromeLock;
     private boolean barVisible = true;
@@ -96,6 +97,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
 
     /** 阅读时长统计：进入前台的时间点 */
     private long resumeAt = 0;
+    private boolean readerResumed;
 
     /**
      * 我们自己拷进缓存的副本路径（外部 Uri 打开时才有），退出时删。
@@ -328,8 +330,10 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     private void openBook(String p, int startChapter, int startPage, float ratio,
                           TxtNovelSource.Encoding encoding, boolean changed) {
         int generation = ++openGeneration;
-        boolean keep = changed && loaded && source != null;
+        boolean switching = loaded && source != null && !p.equals(path);
+        boolean keep = loaded && source != null && (changed || switching);
         if (keep) savePosition();
+        if (switching) saveReadTime();
         loaded = false;
         favorite.bind(null, Prefs.FAV_SCOPE_NOVEL);
         showLoading(true, "正在打开…");
@@ -354,12 +358,22 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
                     String message = fe == null || "null".equals(fe) ? "无法打开这个文件" : fe;
                     if (keep) {
                         loaded = true;
-                        favorite.bind(target, Prefs.FAV_SCOPE_NOVEL);
+                        favorite.bind(path, Prefs.FAV_SCOPE_NOVEL);
+                        if (switching) {
+                            if (readerResumed) resumeAt = System.currentTimeMillis();
+                            toast("无法打开 " + new File(target).getName());
+                            return;
+                        }
                         AppDialogs.builder(this).setTitle("未更改编码").setMessage(message)
                                 .setPositiveButton("重选", (d, w) -> chooseEncoding())
                                 .setNegativeButton("关闭", null).show();
                     } else showError(message);
                     return;
+                }
+                if (switching) {
+                    path = target;
+                    titleOverride = null;
+                    if (readerResumed) resumeAt = System.currentTimeMillis();
                 }
                 if (changed) Prefs.setTxtEncoding(target, encoding);
                 bindBook(fs, target, startChapter, startPage, ratio);
@@ -370,7 +384,8 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     /**
      * 从外部 Uri 打开（文件管理器 / 其他应用点开的 txt、epub）。
      *
-     * <p>⚠️ 必须在**后台线程**拷贝。原来是主线程直接读整个文件——
+     * <p>可读的本地原件直接打开，书架和接卷共用原件路径。需要复制时在后台执行。
+     * 原来是主线程直接读整个文件——
      * 一本几 MB 的 txt 在 onCreate 里同步读完，主线程被钉住，系统会弹 ANR。
      * 拷完再回主线程真正打开（{@link PdfActivity#openFromUri} 同一套做法）。
      *
@@ -382,39 +397,22 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
      * 兜底 {@code .txt}——小说页能走到这里，本来就只有 txt / epub 两类 Intent。
      */
     private void openFromUri(final Uri uri) {
-        // 🔴 file:// 直接开原文件，绝不拷副本（1.24.0）。
-        // 下面那套「拷进缓存」对 content:// 是必须的（别的应用只给一条流、没有路径），
-        // 但文件管理器点开 txt/epub 给的正是 file:// —— 明明有真实路径还去拷一份，
-        // 会同时踩三个坑，真机全都撞上了：
-        //   ① 标题栏显示 doc_<16 位哈希> 而不是书名——副本名是给缓存当键用的，不是给人看的；
-        //   ②「最近」记下的也是缓存里的临时路径，本页一关文件就被 onDestroy 删掉，
-        //     书架里那条记录点开是空的（就是主人报过的「读了最近里却没有」那种空壳）；
-        //   ③ 进度键跟着缓存路径走，换个 Uri 写法就多出一套记录。
-        // 所以先认 file://：原文件读得动就直接开，一个字节都不拷。
-        // 读不动（不认识该路径 / 权限没到位）才落回下面的拷贝路，行为不比以前差。
-        if ("file".equals(uri.getScheme())) {
-            String real = uri.getPath();
-            if (real != null && !real.isEmpty()) {
-                File f = new File(real);
-                if (f.isFile() && f.canRead()) {
-                    path = Util.canonicalPath(real);
-                    openBook(path, -1, -1, 0f);
-                    return;
-                }
-            }
-        }
         toast("正在打开…");
         showLoading(true, "正在打开…");
         final int generation = ++openGeneration;
         final String inbound = getIntent().getType();
         loaded = false;
         new Thread(() -> {
-            final String local = Util.copyToCache(this, uri, guessNovelExt(uri, inbound));
-            final String originalName = queryDisplayName(uri);
+            String externalPath = LocalDocuments.path(uri, false);
+            File original = externalPath == null ? null : new File(externalPath);
+            boolean useOriginal = original != null && original.isFile() && original.canRead()
+                    && ("file".equals(uri.getScheme()) || Util.isNovelName(original.getName()));
+            String local = useOriginal ? externalPath : Util.copyToCache(this, uri, guessNovelExt(uri, inbound));
+            String originalName = useOriginal ? null : queryDisplayName(uri);
             runOnUiThread(() -> {
                 if (generation != openGeneration || isFinishing() || isDestroyed()) {
                     // When a newer request is active it may share the same cached URI. Cold-start cleanup handles orphans.
-                    if (local != null && generation == openGeneration) Util.deleteQuietly(local);
+                    if (!useOriginal && local != null && generation == openGeneration) Util.deleteQuietly(local);
                     return;
                 }
                 showLoading(false, null);
@@ -424,7 +422,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
                     return;
                 }
                 titleOverride = originalName;
-                tempCopy = local;
+                if (!useOriginal) tempCopy = local;
                 // ⚠️ 这一份由本页负责删（onDestroy），与 PdfActivity 一致：
                 // 「谁造的垃圾谁清」。代价是同一个文件再打开一次要重新拷一遍，
                 // 但小说本体是几 MB 的文本，拷一次是毫秒级，换「缓存不无限长」值得。
@@ -811,14 +809,13 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     private void nextPage() {
         if (!loaded || stylePanel != null) return;
         stopAuto();
-        if (turnForward()) {
-            if (view.isHorizontal() && view.isAtEnd()) confirmBookFinished();
-            return;
-        }
         if (view.isAtEnd()) {
             confirmBookFinished();
-            toast("已经是全书末尾");
+            if (Prefs.isAutoNext()) confirmVolume(true);
+            else toast("已到书末，可从定位选择下一卷");
+            return;
         }
+        if (turnForward() && view.isHorizontal() && view.isAtEnd()) confirmBookFinished();
     }
 
     private void prevPage() {
@@ -828,7 +825,24 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         if (view.isHorizontal() && view.chapter() > 0) {
             view.setChapter(source, view.chapter() - 1);
             view.goToChapterEnd();
-        } else toast("已经是全书开头");
+        } else if (Prefs.isAutoNext()) {
+            confirmVolume(false);
+        } else toast("已到书首，可从定位选择上一卷");
+    }
+
+    private void confirmVolume(boolean forward) {
+        if (!loaded || (volumeDialog != null && volumeDialog.isShowing())) return;
+        if (tempCopy != null) { toast("请从书库打开原文件后再切换同目录文件"); return; }
+        File candidate = Util.siblingBook(path, forward, Prefs.SCOPE_NOVEL);
+        String direction = forward ? "下一卷" : "上一卷";
+        if (candidate == null) { toast("没有" + direction); return; }
+        String opened = path;
+        volumeDialog = AppDialogs.builder(this).setTitle(direction).setMessage(candidate.getName())
+                .setPositiveButton("打开", (d, w) -> {
+                    if (!loaded || !opened.equals(path)) return;
+                    stopAuto();
+                    openBook(candidate.getAbsolutePath(), -1, -1, 0f);
+                }).setNegativeButton("取消", null).show();
     }
 
     // ============================================================
@@ -978,9 +992,10 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
 
     private void showLocation() {
         AppDialogs.builder(this).setTitle("小说定位")
-                .setItems(new String[]{"目录", "搜索小说正文"}, (d, which) -> {
+                .setItems(new String[]{"目录", "搜索小说正文", "上一卷", "下一卷"}, (d, which) -> {
                     if (which == 0) showToc();
-                    else searchBook();
+                    else if (which == 1) searchBook();
+                    else confirmVolume(which == 3);
                 }).setNegativeButton("取消", null).show();
     }
 
@@ -1254,6 +1269,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     @Override
     protected void onResume() {
         super.onResume();
+        readerResumed = true;
         if (favorite != null) favorite.refresh();
         if (chromeLock.isLocked()) setSystemBarVisible(false);
         // https://developer.android.com/develop/background-work/background-tasks/awake/screen-on
@@ -1274,6 +1290,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     @Override
     protected void onPause() {
         super.onPause();
+        readerResumed = false;
         stopAuto();
         savePosition();
         saveReadTime();

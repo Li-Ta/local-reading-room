@@ -25,6 +25,7 @@ import android.widget.Toast;
  */
 public class MainActivity extends BaseActivity {
 
+    private static final AppUpdates updates = new AppUpdates();
     private SwipePager content;
     private LinearLayout navBar;
     private WorkspaceView workspace;
@@ -1106,6 +1107,7 @@ public class MainActivity extends BaseActivity {
 
     @Override
     protected void onPause() {
+        updates.pause(this);
         super.onPause();
         // ⚠️ 1.12.7 修：这条提示只服务「刚刚那一下排除」，不该跟着用户
         // 走到别的页面或下次启动 —— 真机上是「还有个撤销一直在」，
@@ -1120,6 +1122,7 @@ public class MainActivity extends BaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        updates.resume(this);
         if (workspace != null) workspace.refresh();
         // ⚠️ 1.12.7 修：离开再回来，导航栏高度可能变了（玻璃条会随测量高度变），
         // 提示条如果还挂着就跟着重新顶一次，别让它滑到导航栏底下去。
@@ -1135,6 +1138,8 @@ public class MainActivity extends BaseActivity {
         if (v instanceof NovelPager) ((NovelPager) v).restoreAfterReading();
         if (v instanceof VideoShelf) ((VideoShelf) v).refresh();
     }
+
+    void checkForUpdates() { updates.open(); }
 
     /**
      * 返回键：先在页面内部逐级回退（多选 → 文件夹上级 → 子页），

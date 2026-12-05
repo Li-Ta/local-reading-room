@@ -94,6 +94,7 @@ public class NovelTextView extends View {
     /** 拖动状态 */
     private boolean dragging = false;
     private float downX, downY;
+    private boolean startedAtBookStart, startedAtBookEnd;
     /** 是否已经因为我们自己接管了手势而取消掉单击判定 */
     private boolean gestureCancelled = false;
     private final GestureDetector gestures;
@@ -801,6 +802,8 @@ public class NovelTextView extends View {
                 dragging = false;
                 gestureCancelled = false;
                 stopAnimation();
+                startedAtBookStart = !horizontal && atBookStart();
+                startedAtBookEnd = !horizontal && isAtEnd();
                 break;
             case MotionEvent.ACTION_MOVE: {
                 float dx = ev.getX() - downX, dy = ev.getY() - downY;
@@ -833,8 +836,13 @@ public class NovelTextView extends View {
                             else requestPrev();
                         }
                     } else {
+                        float dy = ev.getY() - downY;
                         float vy = velocity.getYVelocity();
-                        if (Math.abs(vy) > minFlingVelocity) {
+                        if (startedAtBookEnd && dy < -touchSlop * 2f && isAtEnd()) {
+                            requestNext();
+                        } else if (startedAtBookStart && dy > touchSlop * 2f && atBookStart()) {
+                            requestPrev();
+                        } else if (Math.abs(vy) > minFlingVelocity) {
                             scrollerY = 0;
                             scroller.fling(0, 0, 0, Math.round(-vy), 0, 0, -1000000, 1000000);
                             invalidate();
@@ -851,6 +859,8 @@ public class NovelTextView extends View {
         if (!gestureCancelled) gestures.onTouchEvent(ev);
         return true;
     }
+
+    private boolean atBookStart() { return layout != null && chapter == 0 && scrollY <= 0f; }
 
     @Override public void computeScroll() {
         if (!scroller.computeScrollOffset()) return;

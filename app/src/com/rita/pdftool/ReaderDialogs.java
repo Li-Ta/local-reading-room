@@ -227,15 +227,16 @@ final class ReaderDialogs {
                         if (which == 0) showPageBrowser(a);
                         else if (which == 1) showJump(a);
                         else if (which == 4) a.showReaderGifs(a.pdfView.getCurrentPage(), true);
-                        else a.confirmComicVolume(which == 3);
+                        else a.confirmSiblingVolume(which == 3);
                     }).setNegativeButton("取消", null).show();
         } else {
             AppDialogs.builder(a).setTitle("PDF 定位")
-                    .setItems(new String[]{"页面总览", "跳页", "目录", "搜索 PDF 正文", "查看 GIF 附件"}, (d, which) -> {
+                    .setItems(new String[]{"页面总览", "跳页", "目录", "上一卷", "下一卷", "搜索 PDF 正文", "查看 GIF 附件"}, (d, which) -> {
                         if (which == 0) showPageBrowser(a);
                         else if (which == 1) showJump(a);
                         else if (which == 2) showOutline(a);
-                        else if (which == 4) a.showReaderGifs(a.pdfView.getCurrentPage(), true);
+                        else if (which == 3 || which == 4) a.confirmSiblingVolume(which == 4);
+                        else if (which == 6) a.showReaderGifs(a.pdfView.getCurrentPage(), true);
                         else a.searchPdfText();
                     }).setNegativeButton("取消", null).show();
         }

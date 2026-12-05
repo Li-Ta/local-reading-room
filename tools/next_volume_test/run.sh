@@ -101,7 +101,7 @@ javac -encoding UTF-8 -nowarn -cp "$PLATFORM" -d "$OUT" \
       "$SCRIPT_DIR/ImageFolderTest.java"
 
 echo "=== 运行：读完自动接下一卷 ==="
-java -Dfile.encoding=UTF-8 -cp "$CP" NextVolumeTest
+java -Dfile.encoding=UTF-8 -cp "$CP" com.rita.pdftool.NextVolumeTest
 
 echo
 echo "=== 运行：按文档设置的键隔离 ==="

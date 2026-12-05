@@ -25,7 +25,7 @@ public class MoreView extends LinearLayout {
         VIDEO("视频", "缩略图 · 续播 · 自动播放与目录", R.drawable.ic_media_video),
         RECORDS("记录与备份", "导出 / 导入 · 重新关联 · 清空记录", R.drawable.ic_settings_records),
         ADVANCED("高级与维护", "渲染 · 缓存 · 清理与重置", R.drawable.ic_gear),
-        ABOUT("关于", "版本 · 包名 · 引擎 · 诊断", R.drawable.ic_settings_records);
+        ABOUT("关于", "版本 · 更新 · 引擎 · 诊断", R.drawable.ic_settings_records);
 
         final String title, subtitle;
         final int icon;
@@ -190,7 +190,7 @@ public class MoreView extends LinearLayout {
         TextView title = Ui.text(ctx, ctx.getString(R.string.app_name), 15.5f, Palette.textMain(ctx));
         title.setTypeface(Typeface.DEFAULT_BOLD);
         copy.addView(title);
-        TextView hint = Ui.text(ctx, "版本 " + BuildConfig.VERSION_NAME + " · 纯本地 · 无广告 · 不联网",
+        TextView hint = Ui.text(ctx, "版本 " + BuildConfig.VERSION_NAME + " · 离线阅读 · 无广告",
                 12, Palette.textSub(ctx));
         hint.setPadding(0, dp(4), 0, 0);
         copy.addView(hint);
@@ -261,6 +261,7 @@ public class MoreView extends LinearLayout {
                             ((MainActivity) ctx).toast(v ? "已开启，阅读时自动裁掉页面白边" : "已关闭自动裁白边");
                         }));
                 addGroup("阅读辅助",
+                        switchRow("读完接下一卷", Prefs.isAutoNext(), Prefs::setAutoNext),
                         clickRow("自动阅读速度", Prefs.autoReadSpeedLabel(Prefs.getAutoReadSpeed()), v -> pickAutoReadSpeed()),
                         clickRow("工具栏自动收起", Prefs.autoHideLabel(Prefs.getAutoHideSec()), v -> pickAutoHide()),
                         switchRow("阅读时屏幕常亮", Prefs.isKeepOn(), Prefs::setKeepOn));
@@ -359,6 +360,8 @@ public class MoreView extends LinearLayout {
             case ABOUT:
                 addGroup(null,
                         detailRow(R.drawable.ic_leaf, "版本", "64 位 · Android 7.0 及以上", BuildConfig.VERSION_NAME, v -> showAbout()),
+                        detailRow(R.drawable.ic_refresh, "检查更新", "从 GitHub Releases 检查和下载版本",
+                                "", v -> ((MainActivity) ctx).checkForUpdates()),
                         detailRow(R.drawable.ic_media_pdf, "包名", ctx.getPackageName(), "", null),
                         detailRow(R.drawable.ic_tune, "渲染与解码", "PDF · Rust / hayro，视频 · 系统与 LibVLC", engineLabel(), v -> showEngineDetail()),
                         detailRow(R.drawable.ic_settings_records, "导出诊断信息", "版本、机型和引擎状态", "", v -> exportDiagnostics()));
@@ -1641,7 +1644,7 @@ public class MoreView extends LinearLayout {
                         + "\n• 小说：支持 TXT 和 EPUB，可上下滚动或左右翻页。"
                         + "\n• 视频：支持浏览文件夹、收藏和续播，使用 LibVLC 播放多种本地格式。"
                         + "\n\n备份包含阅读和观看进度、最近记录、收藏及视频屏蔽名单。原文件需另行复制。"
-                        + "\n\n文件在本机处理，不联网、不上传。"
+                        + "\n\n阅读文件和记录保存在本机。应用通过 GitHub 检查和下载更新。"
                         + "\n\nPDF 阅读内核\n" + engine)
                 .setPositiveButton("知道了", null)
                 .show();

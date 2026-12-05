@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.rita.pdftool"
-    android:versionCode="170"
-    android:versionName="1.24.58">
+    android:versionCode="171"
+    android:versionName="1.24.59">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -17,10 +17,9 @@
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" xmlns:tools="http://schemas.android.com/tools" />
 
-    <!-- 刻意不声明 INTERNET / CAMERA / WRITE_EXTERNAL_STORAGE：
-         前两个全工程零调用（1.9.5 清理时逐词核过），
-         第三个写入目标全在应用私有目录（1.9.6 核过）。
-         少要一个敏感权限，装给别人的包才不会被系统标成「可疑」。 -->
+    <!-- 通过 GitHub Releases 检查和下载新版本，安装由系统确认。 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:label="@string/app_name"
@@ -29,6 +28,7 @@
         android:theme="@style/AppTheme"
         android:largeHeap="true"
         android:hardwareAccelerated="true"
+        android:usesCleartextTraffic="false"
         android:allowBackup="false"
         android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules">
@@ -41,6 +41,13 @@
              不该被系统自动传到 Google Drive / 厂商云备份。
              这个 App 号称「纯本地」，那备份也一并关掉才名副其实。
              dataExtractionRules 供 Android 12+ 用（见 res/xml/）。 -->
+
+        <provider
+            android:name=".UpdateApkProvider"
+            android:authorities="com.rita.pdftool.updates"
+            android:exported="false">
+            <grant-uri-permission android:path="/apk/update.apk" />
+        </provider>
 
         <activity
             android:name=".MainActivity"

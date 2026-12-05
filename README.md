@@ -4,11 +4,13 @@
 
 ## 下载与安装
 
-当前版本 **1.24.58**（170），支持 Android 7.0 及以上的 ARM64 设备（`arm64-v8a`）。
+源码版本 **1.24.59**（171），支持 Android 7.0 及以上的 ARM64 设备（`arm64-v8a`）。
 
-**[下载本地阅览室 APK](https://github.com/Li-Ta/local-reading-room/releases/download/v1.24.58/local-reading-room-v1.24.58.apk)** · [发行说明与校验值](https://github.com/Li-Ta/local-reading-room/releases/tag/v1.24.58) · [更新日志](CHANGELOG.md)
+**[下载最新发布的 APK](https://github.com/Li-Ta/local-reading-room/releases/latest)** · [更新日志](CHANGELOG.md)
 
 下载后在手机上打开 APK，按系统提示授权安装。已安装同签名版本的用户可以覆盖安装，继续使用原有的进度和收藏。
+
+从 1.24.59 起，应用进入主界面时会定期检查 GitHub Releases。也可以在「更多 → 关于 → 检查更新」立即检查，在应用内下载 APK，再按 Android 提示确认安装。
 
 ## 支持的内容
 
@@ -28,6 +30,8 @@
 3. **继续读或看**。在首页从上次的位置继续，也可以在阅读或播放时点击星标，将条目加入收藏。
 4. **备份记录**。在「设置 → 记录与备份」导出进度、收藏和观看记录。换机时另行复制原文件，再按需重新关联。
 
+PDF、漫画和小说阅读页的「定位 → 上一卷 / 下一卷」按文件名数字顺序切换同一目录中的同类文件，并恢复目标文件的阅读位置。
+
 1.24.58 修复了 PDF、漫画和小说在复制时保留原修改时间导致的「新」角标漏标。视频库也会标出新增的视频，成功打开或播放后角标消失。
 
 ## 从源码构建
@@ -41,6 +45,8 @@ ANDROID_SDK=/c/Android/Sdk bash build.sh app
 ```
 
 将 `ANDROID_SDK` 改为本机的 Android SDK 路径。首次构建会下载并校验 LibVLC 依赖。构建流程会运行桌面与 Rust 测试、检查 Android API 兼容性并签名，输出 `app/build/final.apk`。本地签名配置请参见构建脚本和 [架构说明](docs/architecture.md)。
+
+应用内更新读取正式发行版。发布时请使用 `vX.Y.Z` 标签，上传同签名、版本号递增的 `local-reading-room-vX.Y.Z.apk`。
 
 | 目录 | 内容 |
 | --- | --- |

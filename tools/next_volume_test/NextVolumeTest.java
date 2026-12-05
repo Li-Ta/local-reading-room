@@ -1,4 +1,4 @@
-import com.rita.pdftool.Util;
+package com.rita.pdftool;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -24,6 +24,7 @@ public class NextVolumeTest {
         testFirstAndLast();
         testNonPdfIgnored();
         testMixedShelf();
+        testNovelVolumes();
         testHiddenSkipped();
         testSingleFile();
         testMissingFile();
@@ -143,6 +144,31 @@ public class NextVolumeTest {
         } finally {
             rm(dir);
         }
+    }
+
+    static void testNovelVolumes() throws Exception {
+        File dir = mkTempDir();
+        try {
+            make(dir, "第1卷.txt");
+            make(dir, "第2卷.pdf");
+            make(dir, "第3卷.epub");
+            make(dir, "第10卷.txt");
+            make(dir, "doc_0123456789abcdef.txt");
+            String first = new File(dir, "第1卷.txt").getAbsolutePath();
+            String third = new File(dir, "第3卷.epub").getAbsolutePath();
+            String last = new File(dir, "第10卷.txt").getAbsolutePath();
+            eq("小说可以从 TXT 接到 EPUB 并跳过 PDF", third, novelSibling(first, true));
+            eq("小说分卷按数字自然序排列", last, novelSibling(third, true));
+            eq("小说可以向前返回 TXT", first, novelSibling(third, false));
+            eq("小说末卷之后没有缓存副本", null, novelSibling(last, true));
+        } finally {
+            rm(dir);
+        }
+    }
+
+    static String novelSibling(String path, boolean forward) {
+        File f = Util.siblingBook(path, forward, Prefs.SCOPE_NOVEL, file -> true);
+        return f == null ? null : f.getAbsolutePath();
     }
 
     /** 隐藏文件要跳过（.nomedia、.DS_Store 等） */
