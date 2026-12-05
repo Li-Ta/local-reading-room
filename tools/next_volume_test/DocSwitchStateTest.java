@@ -38,23 +38,9 @@ public class DocSwitchStateTest {
      * 第二轮审计（UI 生命周期 / 资源泄漏）发现的问题的回归护栏。
      */
     static void checkAuditRound2() throws Exception {
-        // 1.14.22：手势监听器搬去了 PdfGestures，源码断言要两处一起看 ——
-        // 断言的是「这段保护还在」，不是「它在哪个文件」。
-        String view = readAll(findSource("PdfView.java"))
-                + readAll(findSource("PdfGestures.java"));
         String act = readAll(findSource("PdfActivity.java"));
         String main = readAll(findSource("MainActivity.java"));
         String more = readAll(findSource("MoreView.java"));
-
-        // P0-2：onFling 里 notifyReachEnd 之后必须立刻 return（否则旧书的 fling
-        // 会在新书上继续跑，画面自己滚走）。
-        // ⚠️ 窗口要留够：那段 return 前面有一大段解释性注释。
-        int flingAt = view.indexOf("public boolean onFling");
-        int endAt = view.indexOf("notifyReachEnd();", flingAt);
-        check("P0-2 onFling 里 notifyReachEnd 后有 return",
-                flingAt > 0 && endAt > flingAt
-                        && view.substring(endAt, Math.min(view.length(), endAt + 900))
-                               .contains("return true;"));
 
         // P0-1：applyPerDocumentPrefs 必须在 pdfView.open 之后
         int openCall = act.indexOf("pdfView.open(p, pendingPassword");

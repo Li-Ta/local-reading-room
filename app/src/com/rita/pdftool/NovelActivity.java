@@ -810,9 +810,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         if (!loaded || stylePanel != null) return;
         stopAuto();
         if (view.isAtEnd()) {
-            confirmBookFinished();
-            if (Prefs.isAutoNext()) confirmVolume(true);
-            else toast("已到书末，可从定位选择下一卷");
+            continueAtBookEnd();
             return;
         }
         if (turnForward() && view.isHorizontal() && view.isAtEnd()) confirmBookFinished();
@@ -830,19 +828,40 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         } else toast("已到书首，可从定位选择上一卷");
     }
 
-    private void confirmVolume(boolean forward) {
-        if (!loaded || (volumeDialog != null && volumeDialog.isShowing())) return;
-        if (tempCopy != null) { toast("请从书库打开原文件后再切换同目录文件"); return; }
+    private void continueAtBookEnd() {
+        confirmBookFinished();
+        if (!Prefs.isAutoNext()) { toast("已到书末"); return; }
+        File next = adjacentVolume(true);
+        if (next != null) switchVolume(next);
+    }
+
+    private File adjacentVolume(boolean forward) {
+        if (!loaded || (volumeDialog != null && volumeDialog.isShowing())) return null;
+        if (tempCopy != null) {
+            toast("请从书库打开原文件后再切换同目录文件");
+            return null;
+        }
         File candidate = Util.siblingBook(path, forward, Prefs.SCOPE_NOVEL);
+        if (candidate == null) toast(forward ? "没有下一卷" : "没有上一卷");
+        return candidate;
+    }
+
+    private void confirmVolume(boolean forward) {
+        File candidate = adjacentVolume(forward);
+        if (candidate == null) return;
         String direction = forward ? "下一卷" : "上一卷";
-        if (candidate == null) { toast("没有" + direction); return; }
         String opened = path;
         volumeDialog = AppDialogs.builder(this).setTitle(direction).setMessage(candidate.getName())
                 .setPositiveButton("打开", (d, w) -> {
                     if (!loaded || !opened.equals(path)) return;
-                    stopAuto();
-                    openBook(candidate.getAbsolutePath(), -1, -1, 0f);
+                    switchVolume(candidate);
                 }).setNegativeButton("取消", null).show();
+    }
+
+    private void switchVolume(File candidate) {
+        stopAuto();
+        view.stopMotion();
+        openBook(candidate.getAbsolutePath(), -1, -1, 0f);
     }
 
     // ============================================================
@@ -1245,10 +1264,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
                 }
             }
             stopAuto();
-            if (view.isAtEnd()) {
-                confirmBookFinished();
-                toast("读完了");
-            }
+            if (view.isAtEnd()) continueAtBookEnd();
         }
     };
 

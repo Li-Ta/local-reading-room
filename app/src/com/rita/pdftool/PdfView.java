@@ -15,6 +15,7 @@ import android.view.GestureDetector;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.widget.OverScroller;
 
 import java.util.ArrayDeque;
@@ -83,7 +84,7 @@ public class PdfView extends View {
          * <p>触发点有三个，都收敛到这一个回调：
          * <ul>
          *   <li>横向模式：滑到末页后再往后滑（onFling / settleHorizontal）</li>
-         *   <li>纵向模式：滚到底部还继续往上拉（onFling 到底后）</li>
+         *   <li>纵向模式：从底部继续往上拉</li>
          *   <li>底栏「下一页」按钮停在末页时再点</li>
          * </ul>
          *
@@ -145,14 +146,7 @@ public class PdfView extends View {
         default void onAutoReadChanged(boolean running) { }
 
         /**
-         * 自动阅读把这一卷读到头了（1.14.0）。
-         *
-         * <p>跟 {@link #onReachEnd()} 分工明确：onReachEnd 是「用户主动往后翻
-         * 到了尽头」，会触发自动接下一卷；这个是「自动阅读自己走到尽头」，
-         * **只提示、不换书**——换不换下一本仍由「读完自动接下一卷」那个开关和
-         * 用户的一次翻页决定，自动阅读不替用户做这个决定。
-         *
-         * <p>默认空实现，老调用方不用改。
+         * 自动阅读读到卷末，由宿主决定是否接下一卷。
          */
         default void onAutoReadFinished() { }
     }
@@ -568,6 +562,7 @@ public class PdfView extends View {
     float downY;
     boolean moved;
     boolean flinging;
+    private boolean startedAtVerticalEnd;
     private boolean warned = false;
     private boolean drewOnce = false;
 
@@ -599,9 +594,7 @@ public class PdfView extends View {
     //    以前写成"暂停"容易让人以为能原地接着跑）。
     //    要重新跑就走「自动」面板的「开始自动阅读」，与小说阅读器一致。
     //
-    // ④ 绝不自作主张跨文档。滚到本卷末尾就停住并回调 onAutoReadChanged(false)，
-    //    换不换下一本仍然交给"读完自动接下一卷"那个开关和 onReachEnd 的既有逻辑——
-    //    自动阅读只负责"读完这一本"，不负责"决定读什么"。
+    // ④ 到达卷末后由宿主根据「读完接下一卷」处理。
 
     /** 自动阅读是否在走 */
     private boolean autoReading = false;
@@ -1147,7 +1140,13 @@ public class PdfView extends View {
         if (listener != null) listener.onAutoReadChanged(false);
         if (atEnd) {
             performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
-            if (listener != null) listener.onAutoReadFinished();
+            int finishedDocument = openSeq;
+            // 纵向自动滚动在 onDraw 内结束，等当前帧绘制完再允许换卷。
+            MAIN_HANDLER.post(() -> {
+                if (finishedDocument == openSeq && !autoReading && listener != null) {
+                    listener.onAutoReadFinished();
+                }
+            });
         }
     }
 
@@ -1577,8 +1576,7 @@ public class PdfView extends View {
         // 之所以不明显：新书若**有**阅读记录，pendingRestore 会把它盖回去；
         // 但新书是第一次打开时 pendingRestore 为 null，就直接暴露了。
         if (idx >= pageCount) {
-            // 底栏「下一页」是离散点击，不走 onTouchEvent：每点一次都算一次
-            // 新的越界意图，否则第二次点击会被 endNotified 吞掉（1.14.16）。
+            // 底栏「下一页」是离散点击，也按新手势处理。
             armReachEndForNewGesture();
             notifyReachEnd();
             return;                       // ← 状态可能已被回调换掉，不能再动
@@ -1639,20 +1637,7 @@ public class PdfView extends View {
         }
     }
 
-    /**
-     * 这次手势是不是「本卷末页的又一次越界」，要不要重新上报（1.14.16）。
-     *
-     * <p>🔴 这里原来写的是 {@code postDelayed(() -> endNotified = false, 1800)}，
-     * 而阅读器那边的确认窗是 3 秒——两个数字各管一头，结果**第二次越界
-     * 若发生在 1.8 秒内会被静默吞掉**：用户按提示「再滑一次」，画面毫无反应，
-     * 得再滑第三次才生效。实际可用的窗口只剩 1.8s~3s 那 1.2 秒。
-     *
-     * <p>正解是**按手势计**而不是按计时器计：手指一落下就视为新的意图，
-     * 同一手势内（onFling 与 settleHorizontal 可能同时判一次越界）仍靠
-     * {@code endNotified} 去重。这样「再滑一次」就是真的滑一次。
-     *
-     * <p>底栏「下一页」是离散点击，不走手势，在 {@code goPage} 里单独复位。
-     */
+    /** 每个手势或翻页按钮点击最多上报一次卷尾。 */
     private void armReachEndForNewGesture() {
         endNotified = false;
     }
@@ -1806,6 +1791,11 @@ public class PdfView extends View {
     void clampScroll() {
         float max = Math.max(0, contentH * scale - getHeight());
         scrollY = Math.max(0, Math.min(max, scrollY));
+    }
+
+    boolean isAtVerticalEnd() {
+        return vertical && isPositionReady()
+                && scrollY >= Math.max(0f, contentH * scale - getHeight()) - 2f;
     }
 
     // ==================== 渲染线程 ====================
@@ -3125,10 +3115,12 @@ public class PdfView extends View {
                 if (autoReading) stopAutoRead(false);
                 downY = e.getY();
                 moved = false;
-                // 新手势 = 新的「越界意图」：把上一次「到末页」的去重标记清掉，
-                // 否则「再滑一次接下一本」的第二次滑动会被吞（1.14.16）。
+                startedAtVerticalEnd = isAtVerticalEnd();
                 armReachEndForNewGesture();
                 getParent().requestDisallowInterceptTouchEvent(true);
+                break;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                startedAtVerticalEnd = false;
                 break;
             case MotionEvent.ACTION_MOVE:
                 if (Math.abs(e.getY() - downY) > 10) moved = true;
@@ -3154,7 +3146,12 @@ public class PdfView extends View {
                 // 所有页面都按它平移。老代码松手后**没人清零**，
                 // 于是慢速拖动（不足以触发 onFling 的 700 速度阈值）结束时，
                 // 画面就停在两页中间——左右各露一半，看着像卡住了。
-                if (!vertical) settleHorizontal();
+                if (!vertical) {
+                    settleHorizontal();
+                } else if (startedAtVerticalEnd && isAtVerticalEnd()
+                        && downY - e.getY() > 2 * ViewConfiguration.get(getContext()).getScaledTouchSlop()) {
+                    notifyReachEnd();
+                }
                 getParent().requestDisallowInterceptTouchEvent(false);
                 break;
         }

@@ -423,45 +423,9 @@ public class PdfActivity extends BaseActivity
                 if (isComicDocument() && !chromeLock.isLocked()) showReaderGifs(page, false);
             }
 
-            /**
-             * 读到末页还想往后翻（1.9.7）：自动接下一卷。
-             *
-             * <p>三个触发点都收敛到这里：横向滑到底、纵向滚到底再上拉、
-             * 底栏「下一页」停在末页再点。
-             */
             @Override
             public void onReachEnd() {
-                if (!progressWritable || isFinishing() || isDestroyed()) return;
-                boolean auto = Prefs.isAutoNext();
-                if (isComicDocument()) {
-                    if (auto) confirmSiblingVolume(true);
-                    else toast("已到末页，可从定位选择下一卷");
-                    return;
-                }
-                File next = adjacentVolume(true);
-                if (next == null) {
-                    // 已经是这个目录的最后一本
-                    toast(auto ? "已经是最后一本了" : "已到末页");
-                    return;
-                }
-                if (!auto) {
-                    toast("已到末页（下一本：" + next.getName() + "）");
-                    return;
-                }
-                // 1.14.15 两段式确认：第一次越界只提示，3 秒内再越界才真的换书。
-                // 原来一次就切走 —— 用户读到末尾想停住，手指惯性一滑就被带进
-                // 下一本（实测被带跑过两次）。给一次反悔的机会，成本只是多滑一下。
-                //
-                // ⚠️ 1.14.16 修：这里能收到第二次回调，前提是 PdfView 那边的
-                // 「到末页」去重按手势复位（原来是 1.8 秒定时器，会把 1.8 秒内的
-                // 第二次越界吞掉，用户滑了没反应）。
-                if (!reachEndGate.accept(next.getAbsolutePath(),
-                        android.os.SystemClock.uptimeMillis())) {
-                    toast("再滑一次接下一本：" + next.getName());
-                    return;
-                }
-                toast("接着读：" + next.getName());
-                switchVolume(next);
+                openNextVolume("已到末页");
             }
 
             /** 在首页还想往前翻：回到上一卷（1.9.7） */
@@ -499,17 +463,18 @@ public class PdfActivity extends BaseActivity
                 if (!running) ui.removeCallbacks(autoSleepStop);
             }
 
-            /** 自动阅读把这一卷读完了（1.14.0）：只提示，不自动换书 */
             @Override
             public void onAutoReadFinished() {
-                if (isFinishing() || isDestroyed()) return;
-                toast("自动阅读：读到这一卷的末尾了");
+                if (readStartMs > 0) openNextVolume("自动阅读已到卷末");
             }
         });
 
         findViewById(R.id.btn_back).setOnClickListener(v -> finish());
         ReaderBottomBar.click(findViewById(R.id.btn_prev), v -> pdfView.goPage(pdfView.getCurrentPage() - 1));
-        ReaderBottomBar.click(findViewById(R.id.btn_next), v -> pdfView.goPage(pdfView.getCurrentPage() + 1));
+        ReaderBottomBar.click(findViewById(R.id.btn_next), v -> {
+            if (pdfView.isAtVerticalEnd()) openNextVolume("已到末页");
+            else pdfView.goPage(pdfView.getCurrentPage() + 1);
+        });
         ReaderBottomBar.click(findViewById(R.id.btn_first), v -> {
             pdfView.goFirst();
             toast("已到首页");
@@ -679,9 +644,6 @@ public class PdfActivity extends BaseActivity
         // —— 如果用户打开新书、看了一眼就返回，这本书的进度根本不会落盘。
         lastSavedPage = -1;
         lastSavedRatio = -1f;
-        // 换文档就把「末页越界」的待确认状态丢掉：1.14.16 之后它是按书计的，
-        // 上一本攒下的那半次确认不该算到新书头上（新书末页越界必须先提示）。
-        reachEndGate.disarm();
 
         // 1.24.18：换文档重置「内存不够」提示 —— 否则第一本书 OOM 过之后，
         // 后面每一本再怎么缺内存都收不到提示了。
@@ -962,16 +924,6 @@ public class PdfActivity extends BaseActivity
      * 会把旧书的位置写进新书的键里（见 {@code openResolved} 的长注释）。
      */
     private boolean progressWritable = true;
-
-    /**
-     * 两段式确认：末页越界一次只提示，3 秒内再越界一次才换书（1.14.15）。
-     *
-     * <p>1.14.16 起判据抽成纯类 {@link ReachEndGate}：时间窗 + 同目标这类
-     * 组合判据放在匿名 Listener 里没法单测，而它确实写错过一次
-     * （{@code PdfView} 的 1.8 秒去重把第二次越界吞掉）。判据本身在
-     * {@code tools/next_volume_test/ReachEndGateTest} 里有 15 条断言。
-     */
-    private final ReachEndGate reachEndGate = new ReachEndGate(3000L);
 
     /**
      * 刷新底栏「自动」按钮的文字与亮度（1.14.0）。
@@ -1655,6 +1607,16 @@ public class PdfActivity extends BaseActivity
         return Util.siblingBook(path, forward, isComicDocument() ? Prefs.SCOPE_COMIC : Prefs.SCOPE_PDF);
     }
 
+    private void openNextVolume(String endMessage) {
+        if (!progressWritable || !pdfView.isPositionReady() || isFinishing() || isDestroyed()
+                || (volumeDialog != null && volumeDialog.isShowing())) return;
+        if (!Prefs.isAutoNext()) { toast(endMessage); return; }
+        if (isOurCacheCopy(path)) { toast("请从书库打开原文件后再切换同目录文件"); return; }
+        File next = adjacentVolume(true);
+        if (next == null) toast("已到最后一卷");
+        else switchVolume(next);
+    }
+
     void confirmSiblingVolume(boolean forward) {
         if (!progressWritable || (volumeDialog != null && volumeDialog.isShowing())) return;
         if (isOurCacheCopy(path)) { toast("请从书库打开原文件后再切换同目录文件"); return; }
@@ -1671,7 +1633,6 @@ public class PdfActivity extends BaseActivity
 
     private void switchVolume(File candidate) {
         if (!candidate.canRead()) { toast("无法读取：" + candidate.getName()); return; }
-        reachEndGate.disarm();
         savePosition();
         settleReadSeconds();
         path = candidate.getAbsolutePath();

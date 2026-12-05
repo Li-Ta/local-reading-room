@@ -342,13 +342,12 @@ public class Prefs {
 
     // ---------- 读完自动接下一卷（1.9.7）----------
     /**
-     * 读到最后一页时，自动打开同目录的下一本。
+     * 手动翻过卷末或自动阅读结束时，打开同目录的下一卷。
      *
      * <p>默认开：书架里全是分卷连载（`1-5話 / 6-11話 / …`），一本读完手动退出、
      * 回到文件夹、再点下一本，一次要三次点击。开着它就能一路读下去。
      *
      * <p>但如果用户就是不想这样（比如目录里混着不相干的书），能关掉。
-     * 关闭后翻到最后一页给一句提示，不再自动跳。
      */
     public static boolean isAutoNext() { return sp.getBoolean("auto_next", true); }
     public static void setAutoNext(boolean v) { sp.edit().putBoolean("auto_next", v).apply(); }

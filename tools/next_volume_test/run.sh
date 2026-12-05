@@ -60,7 +60,6 @@ javac -encoding UTF-8 -nowarn -cp "$PLATFORM" -d "$OUT" \
       "$PROJ/app/src/com/rita/pdftool/ImageHeaderProbe.java" \
       "$PROJ/app/src/com/rita/pdftool/FileStatCache.java" \
       "$SCRIPT_DIR/ThumbQueueTest.java" \
-      "$PROJ/app/src/com/rita/pdftool/ReachEndGate.java" \
       "$PROJ/app/src/com/rita/pdftool/AutoScroller.java" \
       "$PROJ/app/src/com/rita/pdftool/BackupFormat.java" \
       "$PROJ/app/src/com/rita/pdftool/BookRelink.java" \
@@ -78,7 +77,6 @@ javac -encoding UTF-8 -nowarn -cp "$PLATFORM" -d "$OUT" \
       "$SCRIPT_DIR/ResetDefaultsTest.java" \
       "$SCRIPT_DIR/ProgressTest.java" \
       "$SCRIPT_DIR/CacheCopyTest.java" \
-      "$SCRIPT_DIR/ReachEndGateTest.java" \
       "$SCRIPT_DIR/CanonicalPathTest.java" \
       "$SCRIPT_DIR/ExcludeGuardTest.java" \
       "$SCRIPT_DIR/BackupJsonTest.java" \
@@ -122,10 +120,6 @@ java -Dfile.encoding=UTF-8 -cp "$CP" CacheCopyTest
 echo
 echo "=== 运行：恢复默认设置的白名单完整性（1.13.5）==="
 java -Dfile.encoding=UTF-8 -cp "$CP" ResetDefaultsTest
-
-echo
-echo "=== 运行：两段式接续判据（1.14.16）==="
-java -Dfile.encoding=UTF-8 -cp "$CP" ReachEndGateTest
 
 echo
 echo "=== 运行：路径规范化（1.14.17）==="
