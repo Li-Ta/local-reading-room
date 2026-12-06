@@ -1,5 +1,12 @@
 # 项目维护与产物保留
 
+## 2026-12-06 · 本地阅览室 v1.24.64（176）
+
+- 当前安装包 `dist/本地阅览室-v1.24.64.apk` 为 53,756,669 字节（约 51.27 MiB / 53.76 MB），与 `app/build/final.apk` 及 GitHub Release 公开下载附件 `local-reading-room-v1.24.64.apk` 的 SHA-256 均为 `155caa759cc34e004bc247b06e7727e0e36e06de9ccac4dc67759c88453b3a78`，签名证书沿用 CN=Rita（SHA-256 `c98759c2bb7a99c8eadbb3d664439c0157bc09c41e9da5fed4eddf69484d78af`）。`dist/SHA256.txt` 已按当前目录重新生成（仅保留 v1.24.64 正式包）。
+- `v1.24.59 – v1.24.64` 累计完成同目录手动与自动接卷（含卷末一键开启）、应用内 GitHub Releases 更新检查与签名校验、四板块连播与书库排序统一（视频 `VideoDirectory.compareVideos`、书籍 `Util.sortComics` / `sortNovels` / PDF `SORT_READ` 会话快照）、视频与小说页内自动连播开关，以及首页「接着看」长按 / `⋯` 菜单「删除当前记录」（仅隐藏首页展示，保留其他位置记录、支持撤销与重开恢复）。
+- 完整构建通过 6 套桌面测试、19 项 UI 契约测试、10 项图标测试、39 项 Rust 测试、minSdk 24 源码与字节码双 API 守卫（扫描 297 个 class）、Android lint（No issues found）、6 处版本口径核对及 GitHub `releases/latest` 公开直连下载校验。
+- 清理项目内被 Git 忽略的编译中间缓存与历史残留共 **2,346 个文件**，释放 **1,664,575,033 字节（约 1,587.46 MiB / 1.55 GiB）**，涵盖 `rust/target/`、`rust/.cargo/`、`third_party/unrar/out/`、`tools/__pycache__/`、`build/public-release-1.24.58/`、`build/release-1.24.58/`、`build/volume-check/` 与 `app/build/` 中间产物（保留 `app/build/final.apk`、`build/dependencies/` 与 `app/debug.keystore`）。清理前后 `app/build/final.apk` 与 `dist/本地阅览室-v1.24.64.apk` 哈希核验一致；同步更新 `README.md`、`docs/architecture.md`、`docs/maintenance.md` 与 `dist/使用说明.txt`。
+
 ## 2026-12-05 · 本地阅览室 v1.24.58（170）
 
 - 本地安装包 `dist/本地阅览室-v1.24.58.apk` 为 53,740,285 字节，使用与 1.24.57 相同的签名证书。安装包与 `app/build/final.apk` 的 SHA-256 均为 `15bcc5a5bb4b0ea250290d16fbc5679f495b80682155380cb6583974da55edbb`，已更新 `dist/SHA256.txt`。

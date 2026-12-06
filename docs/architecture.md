@@ -2,7 +2,7 @@
 
 > 面向「要改这个项目的人」（包括三个月后的自己）。
 > 项目历史与逐版变更见 [`../CHANGELOG.md`](../CHANGELOG.md)。
-> 本文以 v1.24.54 源码为基准，较早的实现按版本注明。
+> 本文以 v1.24.64 源码为基准，较早的实现按版本注明。
 
 ---
 
@@ -28,6 +28,12 @@ app/src/com/rita/pdftool/          Java 扁平包
 两条路并存不是冗余，而是「自研内核还不支持全部畸形 PDF」的现实兜底。
 
 `ComicEngine` 也挂在同一个抽象层下，漫画可复用 PDF 的阅读器和封面渲染链路。`ThumbLoader` 另有 EPUB 封面分支：直接读取书内封面，不经过 `PdfEngine`。
+
+### v1.24.59 – v1.24.64 · 排序衔接、首页仅隐藏与应用内更新
+
+- **排序一致的同目录连播（1.24.60 – 1.24.63）**：PDF、漫画、小说与视频的上一卷 / 下一卷、上一集 / 下一集统一跟随各书库当前排序。视频由 `VideoDirectory.compareVideos` 供 `VideoShelf` 与 `VideoDirectory.neighbors` 共用；书籍由 `Util.siblingBook` 按板块分发至 `sortFiles` / `sortComics` / `sortNovels`（同值以文件名自然序兜底）。PDF 选用「按最近阅读」排序时，`PdfActivity` 在打开目录首卷时捕获 `readOrderSnapshot` 并经 `Util.siblingFromSnapshot` 推进，避免写入最新打开时间引发回绕循环。卷末关闭自动续接时由 `ReaderDialogs.offerAutoNextVolume` 提供一键开启并换卷；视频播放器顶栏「更多 / 选集」及三类阅读页右上角菜单均提供页内连播开关。
+- **首页「接着看」独立隐藏（1.24.64）**：`HomeResumePins` 在 `video_history` 共享偏好中以 `home_resume_hidden` 独立存储首页隐藏项与时间戳（`hiddenAt`）。在 `WorkspaceView` 首页「接着看」长按或点 `⋯` 选择「删除当前记录」仅写入隐藏名单并取消该项固定，不触碰各板块「最近」、收藏、进度或原文件；底部提供一键撤销，且后续再次打开该文件（打开时间晚于 `hiddenAt`）或重新固定时自动恢复显示。
+- **应用内更新（1.24.59）**：`AppUpdates` + `GitHubUpdate` 定期或在「更多 → 关于」查询 GitHub 公开 `releases/latest` 接口，校验版本、资产名、大小、SHA-256 摘要与 APK 签名证书一致性后，通过 `UpdateApkProvider` 交由系统安装器确认更新。
 
 ### v1.24.54 · 四板块书库统一排布
 
@@ -67,7 +73,7 @@ app/src/com/rita/pdftool/          Java 扁平包
 
 ### v1.24.48 · 首页推荐与备份预览
 
-统一首页在后台读取进度，优先推荐仍在读、在看的记录。最近视频已播完时，和播放器复用 `VideoDirectory.neighbors` 的同目录自然排序。推荐不写历史，不扩大授权；横向卡片与列表复用 `VideoThumbnails`。`reportFullyDrawn` 在首页内容就绪后报告，不等待装饰性缩略图；返回首页的更新只记本机诊断耗时。
+统一首页在后台读取进度，优先推荐仍在读、在看的记录。最近视频已播完时，和播放器复用 `VideoDirectory.neighbors` 的同目录排序（1.24.63 起跟随视频库当前排序）。推荐不写历史，不扩大授权；横向卡片与列表复用 `VideoThumbnails`。`reportFullyDrawn` 在首页内容就绪后报告，不等待装饰性缩略图；返回首页的更新只记本机诊断耗时。
 
 `Prefs.previewBackup` 与实际合并使用同一套判断，但不写入，也不触发旧进度迁移。目录批量匹配只提供候选，默认不勾选；选定的视频在确认时才持久化系统文件授权。旧备份没有大小字段时正常保留为未知；视频扫描与时长探测设上限。
 
