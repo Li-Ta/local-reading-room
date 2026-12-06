@@ -90,8 +90,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     private String title;
     private int position;
     private int duration;
-    private int pendingSeek = -1;
-    private long seekPendingUntil;
+    private int pendingSeekSerial;
     private boolean prepared;
     private boolean dragging;
     private boolean autoplay;
@@ -465,7 +464,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     }
 
     private void onCompleted() {
-        pendingSeek = -1;
+        pendingSeekSerial = 0;
         completed = true;
         playRequested = false;
         watchedToEnd = true;
@@ -555,7 +554,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         if (favoritePulse != null) favoritePulse.stop();
         ui.removeCallbacks(openTimeout);
         opening = prepared = dragging = false;
-        pendingSeek = -1;
+        pendingSeekSerial = 0;
         VideoPlayback old = playback;
         playback = null;
         playbackState = null;
@@ -620,21 +619,18 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
 
     private void seek(int to) {
         if (!canSeek()) return;
-        position = pendingSeek = Math.max(0, Math.min(to, duration - 1));
+        position = Math.max(0, Math.min(to, duration - 1));
         if (position > 0) watchedToEnd = false;
-        seekPendingUntil = android.os.SystemClock.uptimeMillis() + 1800;
-        playback.seek(position);
+        pendingSeekSerial = playback.seek(position);
         timeline.setProgress(position);
         showTime(position);
     }
 
     private void capturePosition() {
         if (!prepared || completed || playbackState == null) return;
-        int observed = playbackState.position;
-        if (pendingSeek >= 0 && Math.abs(observed - (long) pendingSeek) > 500
-                && android.os.SystemClock.uptimeMillis() < seekPendingUntil) return;
-        pendingSeek = -1;
-        position = observed;
+        if (pendingSeekSerial > 0 && playbackState.seekSerial < pendingSeekSerial) return;
+        pendingSeekSerial = 0;
+        position = playbackState.position;
     }
 
     private void store() {

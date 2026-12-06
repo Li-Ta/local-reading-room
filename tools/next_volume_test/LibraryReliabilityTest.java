@@ -206,6 +206,26 @@ public final class LibraryReliabilityTest {
                 "未隐藏的其他记录正常显示");
     }
 
+    private static void videoSeekSettle() {
+        check(!VideoSeek.settled(60000, 120000, 60500, 100, 1300),
+                "2×倍速刚拖动尚未跳转时不回弹到旧位置");
+        check(!VideoSeek.settled(60000, 120000, 61200, 700, 1300),
+                "2×倍速旧位置推进超过1秒但仍远离目标时不误判落地");
+        check(!VideoSeek.settled(60000, 50000, 61200, 700, 1300),
+                "向回拖动时旧位置继续前进不误判落地");
+        check(VideoSeek.settled(60000, 120000, 117000, 160, 1300),
+                "快寻落到目标前3秒关键帧后立即解除锁定");
+        check(VideoSeek.settled(60000, 70000, 68000, 160, 1300),
+                "快进10秒落到目标附近关键帧立即解除锁定");
+        check(VideoSeek.settled(60000, 61000, 60600, 160, 1300),
+                "进入目标误差窗后立即解除锁定");
+        check(VideoSeek.settled(60000, 61000, 60000, 1300, 1300),
+                "超时兜底确保进度条不会永久停滞");
+        check(VideoSeek.pollDelayMs(true, true) == VideoSeek.SEEK_POLL_MS
+                        && VideoSeek.pollDelayMs(true, false) == VideoSeek.NORMAL_POLL_MS,
+                "寻帧期间加快采样节奏并在落地后恢复常规轮询");
+    }
+
     public static void main(String[] args) throws Exception {
         shelfFolders();
         externalDeletion();
@@ -215,6 +235,7 @@ public final class LibraryReliabilityTest {
         videoFolderBlocks();
         novelSort();
         homeResumeHidden();
+        videoSeekSettle();
         Prefs.NovelPosition first = new Prefs.NovelPosition(0, 3, 500, 1f, true);
         Prefs.NovelPosition last = new Prefs.NovelPosition(2, 3, 120, 1f, true);
         check(first.percent() == 33 && !first.finished, "首章末尾不算全书读完");

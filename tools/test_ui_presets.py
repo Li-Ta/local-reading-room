@@ -167,4 +167,16 @@ class PresetUiContracts(unittest.TestCase):
         self.assertIn('home_resume_hidden', pins)
         self.assertIn('lastOpened <= entry.hiddenAt', pins)
 
+    def test_video_seek_uses_fast_keyframe_and_serial_tracking(self):
+        playback = self.read('VideoPlayback')
+        self.assertIn('MediaPlayer.SEEK_CLOSEST_SYNC', playback)
+        self.assertNotIn('MediaPlayer.SEEK_CLOSEST)', playback)
+        self.assertIn('player.setTime(seekTarget, true)', playback)
+        self.assertIn('--file-caching=150', playback)
+        self.assertIn('VideoSeek.settled(', playback)
+        self.assertIn('drainQueuedSeek', playback)
+        video = self.read('VideoActivity')
+        self.assertIn('pendingSeekSerial = playback.seek(position)', video)
+        self.assertIn('playbackState.seekSerial < pendingSeekSerial', video)
+
 if __name__ == '__main__': unittest.main(verbosity=2)

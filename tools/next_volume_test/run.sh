@@ -53,6 +53,7 @@ javac -encoding UTF-8 -nowarn -cp "$PLATFORM" -d "$OUT" \
       "$SCRIPT_DIR/UiPresetTest.java" \
       "$PROJ/app/src/com/rita/pdftool/ReaderChapters.java" \
       "$PROJ/app/src/com/rita/pdftool/VideoCompletion.java" \
+      "$PROJ/app/src/com/rita/pdftool/VideoSeek.java" \
       "$PROJ/app/src/com/rita/pdftool/ScanCache.java" \
       "$SCRIPT_DIR/ReaderChromeTest.java" \
       "$PROJ/app/src/com/rita/pdftool/RenderQueue.java" \

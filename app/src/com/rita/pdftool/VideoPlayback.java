@@ -41,15 +41,16 @@ final class VideoPlayback {
     }
 
     static final class State {
-        final int duration, position, audioTrack, subtitleTrack;
+        final int duration, position, audioTrack, subtitleTrack, seekSerial;
         final boolean playing, seekable;
         final List<Track> audio, subtitles;
         State(int duration, int position, boolean playing, boolean seekable,
-              List<Track> audio, List<Track> subtitles, int audioTrack, int subtitleTrack) {
+              List<Track> audio, List<Track> subtitles, int audioTrack, int subtitleTrack, int seekSerial) {
             this.duration = duration; this.position = position;
             this.playing = playing; this.seekable = seekable;
             this.audio = audio; this.subtitles = subtitles;
             this.audioTrack = audioTrack; this.subtitleTrack = subtitleTrack;
+            this.seekSerial = seekSerial;
         }
     }
 
@@ -82,10 +83,17 @@ final class VideoPlayback {
     private List<Track> audio = Collections.emptyList(), subtitles = Collections.emptyList();
     private int selectedAudio = -1, selectedSubtitle = -1;
     private int seekTarget = -1;
+    private int seekFrom = -1;
+    private final java.util.concurrent.atomic.AtomicInteger nextSeekSerial = new java.util.concurrent.atomic.AtomicInteger();
+    private final Object seekLock = new Object();
+    private int queuedSeekTarget = -1;
+    private int queuedSeekSerial;
+    private int handledSeekSerial;
     private int lastPlayingPosition = -1;
     private int knownDuration;
     private long seekDeadline, openedAt;
     private final Runnable tick = this::sample;
+    private final Runnable runQueuedSeek = this::drainQueuedSeek;
 
     VideoPlayback(Context context, Uri uri, String title, Surface picture,
                   int width, int height, int resume, boolean autoplay, float rate, Listener listener) {
@@ -108,6 +116,7 @@ final class VideoPlayback {
         cancelled = true;
         wantsPlay = false;
         EngineThread.IO.removeCallbacks(tick);
+        EngineThread.IO.removeCallbacks(runQueuedSeek);
         // Never wait for native stop/release from a lifecycle or SurfaceHolder callback.
         EngineThread.IO.post(this::release);
     }
@@ -173,9 +182,19 @@ final class VideoPlayback {
             } catch (RuntimeException e) { fallback(); }
         });
         mp.setOnCompletionListener(p -> { if (current(mp)) completed(); });
-        mp.setOnSeekCompleteListener(p -> {
-            if (current(mp) && seekTarget >= 0 && Math.abs(mp.getCurrentPosition() - (long) seekTarget) < 500) seekTarget = -1;
-        });
+        mp.setOnSeekCompleteListener(p -> post(() -> {
+            if (!current(mp)) return;
+            boolean hasQueued;
+            synchronized (seekLock) { hasQueued = queuedSeekTarget >= 0; }
+            if (hasQueued) return;
+            seekTarget = -1;
+            seekFrom = -1;
+            if (wantsPlay && !ended && rate != 1f) applyRate();
+            if (ready && !ended) {
+                publish();
+                scheduleTick();
+            }
+        }));
         mp.setOnErrorListener((p, what, extra) -> {
             if (current(mp)) fallback();
             return true;
@@ -211,7 +230,8 @@ final class VideoPlayback {
 
     private void openVlc() {
         if (cancelled) return;
-        vlc = new LibVLC(app, new ArrayList<>(Arrays.asList("--no-video-title-show", "--no-lua")));
+        vlc = new LibVLC(app, new ArrayList<>(Arrays.asList(
+                "--no-video-title-show", "--no-lua", "--file-caching=150")));
         if (cancelled) return;
         MediaPlayer mp = new MediaPlayer(vlc);
         player = mp;
@@ -263,7 +283,15 @@ final class VideoPlayback {
         } catch (RuntimeException | LinkageError e) { fail(Failure.DECODE, e); }
         boolean needPoll = !ready || (!ended && (wantsPlay || seekTarget >= 0));
         if (!cancelled && needPoll && (platform != null || player != null)) {
-            EngineThread.IO.postDelayed(tick, 180);
+            EngineThread.IO.postDelayed(tick, VideoSeek.pollDelayMs(ready, seekTarget >= 0));
+        }
+    }
+
+    private void scheduleTick() {
+        EngineThread.IO.removeCallbacks(tick);
+        boolean needPoll = !ready || (!ended && (wantsPlay || seekTarget >= 0));
+        if (!cancelled && needPoll && (platform != null || player != null)) {
+            EngineThread.IO.postDelayed(tick, VideoSeek.pollDelayMs(ready, seekTarget >= 0));
         }
     }
 
@@ -286,13 +314,21 @@ final class VideoPlayback {
         int current = millis(platform != null ? platform.getCurrentPosition() : player.getTime());
         boolean playing = !ended && (platform != null ? platform.isPlaying() : player.isPlaying());
         if (seekTarget >= 0) {
-            if (Math.abs(current - (long) seekTarget) < 500 || SystemClock.uptimeMillis() >= seekDeadline) seekTarget = -1;
-            else current = seekTarget;
+            boolean done = platform != null
+                    ? SystemClock.uptimeMillis() >= seekDeadline
+                    : VideoSeek.settled(seekFrom, seekTarget, current, SystemClock.uptimeMillis(), seekDeadline);
+            if (done) {
+                seekTarget = -1;
+                seekFrom = -1;
+            } else {
+                current = seekTarget;
+            }
         }
         // An optimistic seek target isn't evidence that the video played to that point.
         if (playing && seekTarget < 0) lastPlayingPosition = current;
         lastPosition = current;
-        State state = new State(length(), current, playing, canSeek(), audio, subtitles, selectedAudio, selectedSubtitle);
+        State state = new State(length(), current, playing, canSeek(), audio, subtitles,
+                selectedAudio, selectedSubtitle, handledSeekSerial);
         emit(() -> listener.onState(this, state));
     }
 
@@ -352,18 +388,51 @@ final class VideoPlayback {
 
     void setRate(float value) { post(() -> { rate = value; if (ready && !ended) applyRate(); }); }
 
-    void seek(int target) { post(() -> { if (ready && !ended && canSeek()) { seekNow(target); publish(); wakeTick(); } }); }
+    int seek(int target) {
+        int serial = nextSeekSerial.incrementAndGet();
+        synchronized (seekLock) {
+            queuedSeekTarget = Math.max(0, target);
+            queuedSeekSerial = serial;
+        }
+        EngineThread.IO.removeCallbacks(runQueuedSeek);
+        EngineThread.IO.post(runQueuedSeek);
+        return serial;
+    }
+
+    private void drainQueuedSeek() {
+        if (cancelled) return;
+        int target, serial;
+        synchronized (seekLock) {
+            if (queuedSeekTarget < 0) return;
+            target = queuedSeekTarget;
+            serial = queuedSeekSerial;
+            queuedSeekTarget = -1;
+        }
+        try {
+            handledSeekSerial = Math.max(handledSeekSerial, serial);
+            if (ready && !ended && canSeek()) {
+                seekNow(target);
+                publish();
+                scheduleTick();
+            }
+        } catch (RuntimeException | LinkageError error) { fail(Failure.DECODE, error); }
+    }
 
     private void seekNow(int target) {
         int duration = length();
+        seekFrom = millis(platform != null ? platform.getCurrentPosition() : player.getTime());
         lastPlayingPosition = -1;
         seekTarget = Math.max(0, duration > 0 ? Math.min(duration - 1, target) : target);
-        seekDeadline = SystemClock.uptimeMillis() + 1500;
+        seekDeadline = SystemClock.uptimeMillis() + VideoSeek.SEEK_TIMEOUT_MS;
         if (platform != null) {
             // api-guard: 26 — https://developer.android.com/reference/android/media/MediaPlayer#seekTo(long,int)
-            if (android.os.Build.VERSION.SDK_INT >= 26) platform.seekTo(seekTarget, android.media.MediaPlayer.SEEK_CLOSEST);
+            // 优先定位到最近关键帧，避免高倍速拖动进度条时解码器逐帧追赶整段 GOP 造成卡顿。
+            if (android.os.Build.VERSION.SDK_INT >= 26) platform.seekTo(seekTarget, android.media.MediaPlayer.SEEK_CLOSEST_SYNC);
             else platform.seekTo(seekTarget);
-        } else if (player.setTime(seekTarget) < 0) seekTarget = -1;
+        } else if (player.setTime(seekTarget, true) < 0) {
+            seekTarget = -1;
+            seekFrom = -1;
+        }
     }
 
     void resize(int w, int h) {
@@ -433,6 +502,8 @@ final class VideoPlayback {
 
     private void release() {
         EngineThread.IO.removeCallbacks(tick);
+        EngineThread.IO.removeCallbacks(runQueuedSeek);
+        synchronized (seekLock) { queuedSeekTarget = -1; }
         releasePlatform();
         if (player != null) {
             MediaPlayer old = player;
