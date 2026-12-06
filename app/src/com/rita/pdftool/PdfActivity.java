@@ -93,6 +93,10 @@ public class PdfActivity extends BaseActivity
      * 反复用外部打开能堆到 GB 级（只等系统低存储时才被回收）。
      */
     private String tempCopy = null;
+    private static final String STATE_READ_ORDER_DIR = "read_order_dir";
+    private static final String STATE_READ_ORDER_LIST = "read_order_list";
+    private String readOrderDir;
+    private java.util.ArrayList<String> readOrderSnapshot;
 
     /** 上下栏自动收起的延时（毫秒）；0 表示不自动收 */
     private long barAutoHideMs() {
@@ -517,6 +521,8 @@ public class PdfActivity extends BaseActivity
         // 所以这里用 bundle 里记下的 path 覆盖 Intent 的值，页码交给
         // openResolved() 里既有的 Prefs.getProgress() 恢复，不重复一套逻辑。
         if (b != null) {
+            readOrderDir = b.getString(STATE_READ_ORDER_DIR);
+            readOrderSnapshot = b.getStringArrayList(STATE_READ_ORDER_LIST);
             String savedPath = b.getString(STATE_PATH);
             if (savedPath != null && !savedPath.isEmpty()) {
                 // 临时副本可能已被系统清掉，别用一份不存在的路径盖掉 Intent 里
@@ -633,6 +639,7 @@ public class PdfActivity extends BaseActivity
         }
         // 解析是异步的（1.14.10 / H2）：先把加载层亮出来，别让用户对着黑屏等
         showLoading();
+        captureReadOrderSnapshot(p);
         if (Debug.ON) Debug.log("opening: " + p);
 
         // ⚠️ 换文档时必须重置「上一本」留下的保存去重状态（1.9.8 修）。
@@ -1602,7 +1609,39 @@ public class PdfActivity extends BaseActivity
         return path != null && (Util.isComicContainerName(path) || new File(path).isDirectory());
     }
 
+    private void captureReadOrderSnapshot(String targetPath) {
+        if (targetPath == null || isOurCacheCopy(targetPath)
+                || Util.isComicContainerName(targetPath) || new File(targetPath).isDirectory()
+                || Prefs.getSortMode() != Prefs.SORT_READ) {
+            readOrderDir = null;
+            readOrderSnapshot = null;
+            return;
+        }
+        File dir = new File(targetPath).getParentFile();
+        String dirPath = dir == null ? null : dir.getAbsolutePath();
+        if (dirPath == null) {
+            readOrderDir = null;
+            readOrderSnapshot = null;
+            return;
+        }
+        if (dirPath.equals(readOrderDir) && readOrderSnapshot != null) return;
+        java.util.List<File> ordered = Util.listSiblingBooks(targetPath, Prefs.SCOPE_PDF, Prefs.SORT_READ,
+                file -> !Prefs.isExcluded(file.getAbsolutePath(), Prefs.SCOPE_PDF));
+        java.util.ArrayList<String> snapshot = new java.util.ArrayList<>(ordered.size());
+        for (File file : ordered) snapshot.add(file.getAbsolutePath());
+        readOrderDir = dirPath;
+        readOrderSnapshot = snapshot;
+    }
+
     private File adjacentVolume(boolean forward) {
+        if (!isComicDocument() && Prefs.getSortMode() == Prefs.SORT_READ
+                && readOrderSnapshot != null && !readOrderSnapshot.isEmpty()) {
+            File candidate = Util.siblingFromSnapshot(readOrderSnapshot, path, forward,
+                    file -> !Prefs.isExcluded(file.getAbsolutePath(), Prefs.SCOPE_PDF));
+            if (candidate != null || (path != null && readOrderSnapshot.contains(new File(path).getAbsolutePath()))) {
+                return candidate;
+            }
+        }
         return Util.siblingBook(path, forward, isComicDocument() ? Prefs.SCOPE_COMIC : Prefs.SCOPE_PDF);
     }
 
@@ -1843,6 +1882,10 @@ public class PdfActivity extends BaseActivity
         super.onSaveInstanceState(out);
         chromeLock.save(out);
         if (path != null) out.putString(STATE_PATH, path);
+        if (readOrderDir != null && readOrderSnapshot != null) {
+            out.putString(STATE_READ_ORDER_DIR, readOrderDir);
+            out.putStringArrayList(STATE_READ_ORDER_LIST, readOrderSnapshot);
+        }
     }
 
     @Override

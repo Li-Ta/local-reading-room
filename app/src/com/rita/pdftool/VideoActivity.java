@@ -229,13 +229,14 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         favorite = key("", "加入收藏", false, this::toggleFavorite);
         favoritePulse = new PageMotion.Favorite(favorite, Palette.preset(this).primary(compact || Palette.dark(this)), false);
         top.addView(favorite, keyParams(false));
-        top.addView(key("信息", "文件信息", false, this::showFileDetails), keyParams(false));
+        if (landscape) top.addView(key("信息", "文件信息", false, this::showFileDetails), keyParams(false));
         episodeButton = key("选集", "上一集或下一集", false, this::episodeMenu);
         episodeButton.setVisibility(View.GONE);
         top.addView(episodeButton, keyParams(false));
         trackButton = key("轨道", "音轨与字幕", false, this::trackMenu);
         trackButton.setVisibility(View.GONE);
         top.addView(trackButton, keyParams(false));
+        if (!landscape) top.addView(key("更多", "播放设置", false, () -> showMoreMenu(false)), keyParams(false));
         topBar = dock(root, top, Gravity.TOP, true);
         paintFavorite();
 
@@ -287,10 +288,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
                     key("收起", "收起播放控件", false, () -> setChrome(false))}) transport.addView(button, keyParams(false));
             top.addView(scaleButton, keyParams(false));
             top.addView(key("亮度", "画面亮度", false, this::pickBrightness), keyParams(false));
-            top.addView(key("更多", "播放设置", false, () -> trackDialog(AppDialogs.builder(this)
-                    .setTitle("播放设置").setItems(new String[]{"切换竖屏", "画面比例", "音轨与字幕", "文件信息"}, (d, i) -> {
-                        if (i == 0) rotate(true); else if (i == 1) pickScaleMode(); else if (i == 2) trackMenu(); else showFileDetails();
-                    }).setNegativeButton("取消", null).show())), keyParams(false));
+            top.addView(key("更多", "播放设置", false, () -> showMoreMenu(true)), keyParams(false));
         }
         controls.addView(transport, new LinearLayout.LayoutParams(-1, -2));
         if (!landscape) {
@@ -476,7 +474,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         store();
         updateControls();
         if (foreground && settings.autoNext()) {
-            if (next != null) ui.post(() -> { if (foreground && completed && next != null) switchEpisode(next, true); });
+            if (next != null) ui.post(() -> { if (foreground && completed && next != null && settings.autoNext()) switchEpisode(next, true); });
             else pendingAutoNext = loadingNeighbors;
         }
     }
@@ -850,7 +848,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
                 next = following;
                 updateEpisodeButtons();
                 episodeButton.setVisibility(prev != null || following != null ? View.VISIBLE : View.GONE);
-                if (pendingAutoNext && foreground && completed && next != null) switchEpisode(next, true);
+                if (pendingAutoNext && foreground && completed && next != null && settings.autoNext()) switchEpisode(next, true);
                 pendingAutoNext = false;
             });
         });
@@ -866,15 +864,53 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         nextButton.setContentDescription(next == null ? "没有下一集" : "播放下一集");
     }
 
+    private void toggleAutoNext() {
+        boolean enabled = !settings.autoNext();
+        settings.setAutoNext(enabled);
+        if (!enabled) pendingAutoNext = false;
+        Toast.makeText(this, enabled ? "播完自动下一集：开" : "播完自动下一集：关", Toast.LENGTH_SHORT).show();
+    }
+
+    private void showMoreMenu(boolean landscape) {
+        if (locked) return;
+        java.util.List<String> labels = new java.util.ArrayList<>();
+        java.util.List<Runnable> actions = new java.util.ArrayList<>();
+        labels.add(settings.autoNext() ? "关闭播完自动下一集" : "开启播完自动下一集");
+        actions.add(this::toggleAutoNext);
+        if (landscape) {
+            labels.add("切换竖屏");
+            actions.add(() -> rotate(true));
+            labels.add("画面比例");
+            actions.add(this::pickScaleMode);
+        }
+        if (landscape || availableTracks(false).size() > 1 || !availableTracks(true).isEmpty()) {
+            labels.add("音轨与字幕");
+            actions.add(this::trackMenu);
+        }
+        labels.add("文件信息");
+        actions.add(this::showFileDetails);
+        trackDialog(AppDialogs.builder(this).setTitle("播放设置")
+                .setItems(labels.toArray(new String[0]), (d, i) -> actions.get(i).run())
+                .setNegativeButton("取消", null).show());
+    }
+
     private void episodeMenu() {
         if (locked) return;
         java.util.List<String> labels = new java.util.ArrayList<>();
-        if (previous != null) labels.add("上一集");
-        if (next != null) labels.add("下一集");
+        java.util.List<Runnable> actions = new java.util.ArrayList<>();
+        if (previous != null) {
+            labels.add("上一集");
+            actions.add(() -> switchEpisode(previous, true));
+        }
+        if (next != null) {
+            labels.add("下一集");
+            actions.add(() -> switchEpisode(next, true));
+        }
         if (labels.isEmpty()) return;
+        labels.add(settings.autoNext() ? "关闭播完自动下一集" : "开启播完自动下一集");
+        actions.add(this::toggleAutoNext);
         trackDialog(AppDialogs.builder(this).setTitle("同文件夹播放")
-                .setItems(labels.toArray(new String[0]), (d, i) ->
-                        switchEpisode("上一集".equals(labels.get(i)) ? previous : next, true))
+                .setItems(labels.toArray(new String[0]), (d, i) -> actions.get(i).run())
                 .setNegativeButton("取消", null).show());
     }
 

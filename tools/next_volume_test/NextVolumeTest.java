@@ -30,6 +30,9 @@ public class NextVolumeTest {
         testMissingFile();
         testEmptyDir();
         testChapterNumbers();
+        testSortedBookChains();
+        testReadOrderSnapshot();
+        testVideoSortOrder();
 
         System.out.println();
         System.out.println("通过 " + passed + " / " + (passed + failed));
@@ -215,6 +218,102 @@ public class NextVolumeTest {
         } finally {
             rm(dir);
         }
+    }
+
+    /** PDF / 漫画 / 小说按时间、大小、格式排序后，上一卷/下一卷必须跟随所选顺序 */
+    static void testSortedBookChains() throws Exception {
+        File dir = mkTempDir();
+        try {
+            File pdfA = writeSized(dir, "A.pdf", 10, 1000L);
+            File pdfB = writeSized(dir, "B.pdf", 30, 3000L);
+            File pdfC = writeSized(dir, "C.pdf", 20, 2000L);
+            // PDF 时间新→旧：B -> C -> A
+            eq("PDF 时间序 第1→第2", pdfC.getAbsolutePath(), sibling(pdfB, true, Prefs.SCOPE_PDF, Prefs.SORT_TIME));
+            eq("PDF 时间序 第2→第3", pdfA.getAbsolutePath(), sibling(pdfC, true, Prefs.SCOPE_PDF, Prefs.SORT_TIME));
+            eq("PDF 时间序 末本为空", null, sibling(pdfA, true, Prefs.SCOPE_PDF, Prefs.SORT_TIME));
+            // PDF 大小大→小：B(30) -> C(20) -> A(10)
+            eq("PDF 大小序 第1→第2", pdfC.getAbsolutePath(), sibling(pdfB, true, Prefs.SCOPE_PDF, Prefs.SORT_SIZE));
+            eq("PDF 大小序 第2→第1", pdfB.getAbsolutePath(), sibling(pdfC, false, Prefs.SCOPE_PDF, Prefs.SORT_SIZE));
+
+            // 漫画：大小(1)大→小、同大小按自然序兜底；时间(2)新→旧
+            File cbz10 = writeSized(dir, "10.cbz", 50, 1000L);
+            File cbz2 = writeSized(dir, "2.cbz", 50, 3000L);
+            File cbz1 = writeSized(dir, "1.cbz", 10, 2000L);
+            // 大小序：2.cbz(50) -> 10.cbz(50) -> 1.cbz(10)
+            eq("漫画 大小序同大小按名称自然序", cbz10.getAbsolutePath(), sibling(cbz2, true, Prefs.SCOPE_COMIC, 1));
+            eq("漫画 大小序 第2→第3", cbz1.getAbsolutePath(), sibling(cbz10, true, Prefs.SCOPE_COMIC, 1));
+            // 时间序：2.cbz(3000) -> 1.cbz(2000) -> 10.cbz(1000)
+            eq("漫画 时间序 第1→第2", cbz1.getAbsolutePath(), sibling(cbz2, true, Prefs.SCOPE_COMIC, 2));
+            eq("漫画 时间序 第2→第3", cbz10.getAbsolutePath(), sibling(cbz1, true, Prefs.SCOPE_COMIC, 2));
+
+            // 小说：时间(1)新→旧；格式(2) epub 在 txt 之前
+            File txtOld = writeSized(dir, "01.txt", 10, 1000L);
+            File epubMid = writeSized(dir, "02.epub", 10, 2000L);
+            File txtNew = writeSized(dir, "03.txt", 10, 3000L);
+            eq("小说 时间序 第1→第2", epubMid.getAbsolutePath(), sibling(txtNew, true, Prefs.SCOPE_NOVEL, Prefs.NOVEL_SORT_TIME));
+            eq("小说 时间序 第2→第3", txtOld.getAbsolutePath(), sibling(epubMid, true, Prefs.SCOPE_NOVEL, Prefs.NOVEL_SORT_TIME));
+            // 格式序：02.epub -> 01.txt -> 03.txt
+            eq("小说 格式序 第1→第2", txtOld.getAbsolutePath(), sibling(epubMid, true, Prefs.SCOPE_NOVEL, Prefs.NOVEL_SORT_FORMAT));
+            eq("小说 格式序 第2→第3", txtNew.getAbsolutePath(), sibling(txtOld, true, Prefs.SCOPE_NOVEL, Prefs.NOVEL_SORT_FORMAT));
+        } finally {
+            rm(dir);
+        }
+    }
+
+    /** 按「阅读」排序时的会话快照：顺序推进、跳过失效项、到末尾停止不回头 */
+    static void testReadOrderSnapshot() throws Exception {
+        File dir = mkTempDir();
+        try {
+            File f1 = writeSized(dir, "first.pdf", 10, 1000L);
+            File f2 = writeSized(dir, "second.pdf", 10, 2000L);
+            File f3 = writeSized(dir, "third.pdf", 10, 3000L);
+            List<String> snapshot = java.util.Arrays.asList(
+                    f3.getAbsolutePath(), f1.getAbsolutePath(), f2.getAbsolutePath());
+            File n1 = Util.siblingFromSnapshot(snapshot, f3.getAbsolutePath(), true, f -> true);
+            File n2 = Util.siblingFromSnapshot(snapshot, f1.getAbsolutePath(), true, f -> true);
+            File n3 = Util.siblingFromSnapshot(snapshot, f2.getAbsolutePath(), true, f -> true);
+            eq("快照顺序 第1→第2", f1.getAbsolutePath(), n1 == null ? null : n1.getAbsolutePath());
+            eq("快照顺序 第2→第3", f2.getAbsolutePath(), n2 == null ? null : n2.getAbsolutePath());
+            eq("快照顺序 末本不回绕", null, n3 == null ? null : n3.getAbsolutePath());
+            // 中间项被排除时自动跳过
+            File skipped = Util.siblingFromSnapshot(snapshot, f3.getAbsolutePath(), true,
+                    f -> !f.getAbsolutePath().equals(f1.getAbsolutePath()));
+            eq("快照跳过被排除项", f2.getAbsolutePath(), skipped == null ? null : skipped.getAbsolutePath());
+        } finally {
+            rm(dir);
+        }
+    }
+
+    /** 视频排序比较：名称 / 时间 / 格式 / 大小 均与书库一致 */
+    static void testVideoSortOrder() {
+        // 名称序：2.mp4 < 10.mkv
+        eq("视频 名称自然序", "true", String.valueOf(
+                VideoDirectory.compareVideos("2.mp4", 100, 10, "10.mkv", 200, 20, 0) < 0));
+        // 时间序（新→旧）：modified=300 在 modified=100 前
+        eq("视频 时间新到旧", "true", String.valueOf(
+                VideoDirectory.compareVideos("b.mp4", 300, 10, "a.mp4", 100, 99, 1) < 0));
+        // 格式序：mkv 在 mp4 前
+        eq("视频 格式分组", "true", String.valueOf(
+                VideoDirectory.compareVideos("z.mkv", 100, 10, "a.mp4", 300, 99, 2) < 0));
+        // 大小序（大→小）：bytes=500 在 bytes=100 前，同大小按自然序
+        eq("视频 大小大到小", "true", String.valueOf(
+                VideoDirectory.compareVideos("z.mp4", 100, 500, "a.mp4", 300, 100, 3) < 0));
+        eq("视频 同大小按名称自然序", "true", String.valueOf(
+                VideoDirectory.compareVideos("2.mp4", 100, 500, "10.mp4", 300, 500, 3) < 0));
+    }
+
+    static String sibling(File cur, boolean forward, int scope, int sortMode) {
+        File f = Util.siblingBook(cur.getAbsolutePath(), forward, scope, sortMode, file -> true);
+        return f == null ? null : f.getAbsolutePath();
+    }
+
+    static File writeSized(File dir, String name, int bytes, long modified) throws Exception {
+        File f = new File(dir, name);
+        try (FileOutputStream os = new FileOutputStream(f)) {
+            os.write(new byte[bytes]);
+        }
+        f.setLastModified(modified);
+        return f;
     }
 
     // ==================== 工具 ====================

@@ -143,4 +143,18 @@ class PresetUiContracts(unittest.TestCase):
         self.assertIn('canvas.drawRoundRect(', source)
         self.assertNotIn('setTranslationY(', source)
 
+    def test_auto_next_follows_sort_and_has_in_player_toggle(self):
+        directory = self.read('VideoDirectory')
+        self.assertIn('new VideoPrefs(context).sort()', directory)
+        self.assertIn('compareVideos(', self.read('VideoShelf'))
+        video = self.read('VideoActivity')
+        self.assertIn('showMoreMenu(false)', video)
+        self.assertIn('showMoreMenu(true)', video)
+        self.assertIn('关闭播完自动下一集', video)
+        self.assertIn('开启播完自动下一集', video)
+        self.assertIn('关闭读完自动接下一卷', self.read('NovelActivity'))
+        util = self.read('Util')
+        self.assertIn('sortModeForScope(scope)', util)
+        self.assertIn('siblingFromSnapshot(', self.read('PdfActivity'))
+
 if __name__ == '__main__': unittest.main(verbosity=2)

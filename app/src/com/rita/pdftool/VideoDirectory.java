@@ -81,17 +81,33 @@ final class VideoDirectory {
         Child previous, next;
     }
 
+    static int compareVideos(String nameA, long modifiedA, long bytesA,
+                             String nameB, long modifiedB, long bytesB, int sortMode) {
+        int bySort = sortMode == 1 ? Long.compare(modifiedB, modifiedA)
+                : sortMode == 2 ? VideoFormats.extension(nameA).compareTo(VideoFormats.extension(nameB))
+                : sortMode == 3 ? Long.compare(bytesB, bytesA) : 0;
+        return bySort != 0 ? bySort : Util.naturalCompare(nameA, nameB);
+    }
+
     static Neighbors neighbors(Context context, Uri parent, Uri video) throws IOException {
+        return neighbors(context, parent, video, new VideoPrefs(context).sort());
+    }
+
+    static Neighbors neighbors(Context context, Uri parent, Uri video, int sortMode) throws IOException {
         return neighbors(children(context, parent, new VideoFolderBlocks(context).entries(),
-                () -> Thread.currentThread().isInterrupted()), video);
+                () -> Thread.currentThread().isInterrupted()), video, sortMode);
     }
 
     static Neighbors neighbors(List<Child> entries, Uri video) {
+        return neighbors(entries, video, 0);
+    }
+
+    static Neighbors neighbors(List<Child> entries, Uri video, int sortMode) {
         List<Child> files = new ArrayList<>();
         for (Child child : entries) if (!child.folder) files.add(child);
         files.sort((a, b) -> {
-            int name = Util.naturalCompare(a.name, b.name);
-            return name != 0 ? name : a.uri.toString().compareTo(b.uri.toString());
+            int order = compareVideos(a.name, a.modified, a.bytes, b.name, b.modified, b.bytes, sortMode);
+            return order != 0 ? order : a.uri.toString().compareTo(b.uri.toString());
         });
         Neighbors result = new Neighbors();
         for (int i = 0; i < files.size(); i++) if (VideoHistory.same(video, files.get(i).uri)) {

@@ -809,7 +809,7 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
             liftLoose(new File(cur.path), data);
             if (folders.isEmpty() && data.isEmpty()) data.addAll(cur.files);
         }
-        Collections.sort(data, comparator());
+        Util.sortComics(data, sortMode);
     }
 
     /**
@@ -938,10 +938,10 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
         if (searching || filtering) {
             if (searching) {
                 data.addAll(searchIndex.find(cache, sortMode, src,
-                        files -> Collections.sort(files, comparator()), searchQuery));
+                        files -> Util.sortComics(files, sortMode), searchQuery));
             } else {
                 data.addAll(src);
-                Collections.sort(data, comparator());
+                Util.sortComics(data, sortMode);
             }
             if (!path.isEmpty()) {
                 String directory = path.get(path.size() - 1).path;
@@ -957,7 +957,7 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
             data.addAll(src);
             // 「最近」保留阅读器写入的顺序；名称、修改时间等排序只用于书库和收藏。
             if (mode == MODE_FAV) {
-                Collections.sort(data, comparator());
+                Util.sortComics(data, sortMode);
                 List<File> displayed = missingGroup.arrange(data, File::getAbsolutePath);
                 data.clear();
                 data.addAll(displayed);
@@ -1044,16 +1044,6 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
             resumeCard.bind(headerLeft, renderedRecentRaw, false, redundant);
         }
         restoreShelfScroll();
-    }
-
-    private Comparator<File> comparator() {
-        if (sortMode == SORT_SIZE) {
-            return (a, b) -> Long.compare(b.length(), a.length());
-        }
-        if (sortMode == SORT_TIME) {
-            return (a, b) -> Long.compare(b.lastModified(), a.lastModified());
-        }
-        return (a, b) -> Util.naturalCompare(a.getName(), b.getName());
     }
 
     private void apply() {

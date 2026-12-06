@@ -86,6 +86,8 @@ javac -encoding UTF-8 -nowarn -cp "$PLATFORM" -d "$OUT" \
       "$PROJ/app/src/com/rita/pdftool/LibrarySearch.java" \
       "$PROJ/app/src/com/rita/pdftool/NovelSort.java" \
       "$PROJ/app/src/com/rita/pdftool/VideoFormats.java" \
+      "$PROJ/app/src/com/rita/pdftool/VideoPrefs.java" \
+      "$PROJ/app/src/com/rita/pdftool/VideoDirectory.java" \
       "$PROJ/app/src/com/rita/pdftool/VideoHistory.java" \
       "$PROJ/app/src/com/rita/pdftool/HomeResumePins.java" \
       "$PROJ/app/src/com/rita/pdftool/VideoHistorySnapshot.java" \

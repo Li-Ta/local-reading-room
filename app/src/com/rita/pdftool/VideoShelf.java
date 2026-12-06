@@ -757,10 +757,9 @@ final class VideoShelf extends LinearLayout {
             int sortMode = settings.sort();
             if (index == LIBRARY) shown.sort((a, b) -> {
                 if (a.directory != b.directory) return a.directory ? -1 : 1;
-                int bySort = a.directory ? 0 : sortMode == 1 ? Long.compare(b.modified, a.modified)
-                        : sortMode == 2 ? VideoFormats.extension(a.name).compareTo(VideoFormats.extension(b.name))
-                        : sortMode == 3 ? Long.compare(b.bytes, a.bytes) : 0;
-                return bySort != 0 ? bySort : Util.naturalCompare(a.name, b.name);
+                if (a.directory) return Util.naturalCompare(a.name, b.name);
+                return VideoDirectory.compareVideos(a.name, a.modified, a.bytes,
+                        b.name, b.modified, b.bytes, sortMode);
             });
             if (folderBar != null) {
                 StringBuilder breadcrumb = new StringBuilder("视频库");

@@ -411,7 +411,7 @@ public class MoreView extends LinearLayout {
         group.addView(quickSwitch(R.drawable.ic_refresh, "从上次位置续播", "从上次保存的时间点继续",
                 video.resume(), video::setResume, count));
         group.addView(divider());
-        group.addView(quickSwitch(R.drawable.ic_media_video, "同目录连播", "按文件名顺序播放下一集",
+        group.addView(quickSwitch(R.drawable.ic_media_video, "同目录连播", "按当前排序顺序播放下一集",
                 video.autoNext(), video::setAutoNext, count));
         group.addView(divider());
         group.addView(quickSwitch(R.drawable.ic_sun, "播放时保持常亮", "播放期间屏幕保持开启",

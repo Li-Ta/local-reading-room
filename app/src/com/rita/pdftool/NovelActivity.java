@@ -1043,6 +1043,12 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
             items.add("TXT 编码");
             actions.add(this::chooseEncoding);
         }
+        items.add(Prefs.isAutoNext() ? "关闭读完自动接下一卷" : "开启读完自动接下一卷");
+        actions.add(() -> {
+            boolean next = !Prefs.isAutoNext();
+            Prefs.setAutoNext(next);
+            toast(next ? "读完自动接下一卷：开" : "读完自动接下一卷：关");
+        });
         AppDialogs.builder(this).setItems(items.toArray(new String[0]), (d, which) -> actions.get(which).run())
                 .setNegativeButton("关闭", null).show();
     }

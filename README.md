@@ -4,7 +4,7 @@
 
 ## 下载与安装
 
-源码版本 **1.24.62**（174），支持 Android 7.0 及以上的 ARM64 设备（`arm64-v8a`）。
+源码版本 **1.24.63**（175），支持 Android 7.0 及以上的 ARM64 设备（`arm64-v8a`）。
 
 **[下载最新发布的 APK](https://github.com/Li-Ta/local-reading-room/releases/latest)** · [更新日志](CHANGELOG.md)
 

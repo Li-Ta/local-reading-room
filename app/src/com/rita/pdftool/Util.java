@@ -494,6 +494,74 @@ public class Util {
         }
     }
 
+    /**
+     * 按漫画书库排序方式排列文件/图片文件夹（0 名称 / 1 大小 / 2 时间）。
+     * 与 {@link ComicView} 和同目录接卷共用，避免同大小/同时间时顺序漂移。
+     */
+    static void sortComics(List<File> list, int mode) {
+        if (list == null || list.size() < 2) return;
+        if (mode == 1) {
+            java.util.IdentityHashMap<File, Long> keys = new java.util.IdentityHashMap<>(list.size() * 2);
+            for (File f : list) keys.put(f, f.length());
+            list.sort((a, b) -> {
+                int c = Long.compare(keys.get(b), keys.get(a));
+                return c != 0 ? c : naturalCompare(a.getName(), b.getName());
+            });
+        } else if (mode == 2) {
+            java.util.IdentityHashMap<File, Long> keys = new java.util.IdentityHashMap<>(list.size() * 2);
+            for (File f : list) keys.put(f, f.lastModified());
+            list.sort((a, b) -> {
+                int c = Long.compare(keys.get(b), keys.get(a));
+                return c != 0 ? c : naturalCompare(a.getName(), b.getName());
+            });
+        } else {
+            list.sort((a, b) -> naturalCompare(a.getName(), b.getName()));
+        }
+    }
+
+    static void sortNovels(List<File> list, int mode) {
+        if (list == null || list.size() < 2) return;
+        if (mode == Prefs.NOVEL_SORT_TIME) {
+            java.util.IdentityHashMap<File, Long> keys = new java.util.IdentityHashMap<>(list.size() * 2);
+            for (File f : list) keys.put(f, f.lastModified());
+            list.sort((a, b) -> {
+                int c = Long.compare(keys.get(b), keys.get(a));
+                return c != 0 ? c : naturalCompare(a.getName(), b.getName());
+            });
+        } else if (mode == Prefs.NOVEL_SORT_FORMAT) {
+            list.sort((a, b) -> {
+                String na = a.getName();
+                String nb = b.getName();
+                int c = fileExtension(na).compareToIgnoreCase(fileExtension(nb));
+                return c != 0 ? c : naturalCompare(na, nb);
+            });
+        } else {
+            list.sort((a, b) -> naturalCompare(a.getName(), b.getName()));
+        }
+    }
+
+    private static String fileExtension(String name) {
+        int dot = name.lastIndexOf('.');
+        return dot < 0 ? "" : name.substring(dot + 1);
+    }
+
+    static void sortScopedBooks(List<File> books, int scope, int sortMode) {
+        if (books == null || books.size() < 2) return;
+        if (scope == Prefs.SCOPE_COMIC) {
+            sortComics(books, sortMode);
+        } else if (scope == Prefs.SCOPE_NOVEL) {
+            sortNovels(books, sortMode);
+        } else {
+            sortFiles(books, sortMode);
+        }
+    }
+
+    static int sortModeForScope(int scope) {
+        if (scope == Prefs.SCOPE_COMIC) return Prefs.getComicSort();
+        if (scope == Prefs.SCOPE_NOVEL) return Prefs.getNovelSort();
+        return Prefs.getSortMode();
+    }
+
     private static String dirOf(File f) {
         String p = f.getParent();
         return p == null ? "" : p;
@@ -517,23 +585,30 @@ public class Util {
      * @return 相邻的 PDF；没有（已是首/末本，或目录读不出来）返回 null
      */
     public static File siblingPdf(String path, boolean forward) {
-        return siblingBook(path, forward, Prefs.SCOPE_PDF, f -> true);
+        return siblingBook(path, forward, Prefs.SCOPE_PDF, Prefs.SORT_NAME, f -> true);
     }
 
     public static File siblingComic(String path, boolean forward) {
-        return siblingBook(path, forward, Prefs.SCOPE_COMIC, f -> true);
+        return siblingBook(path, forward, Prefs.SCOPE_COMIC, 0, f -> true);
     }
 
     static File siblingBook(String path, boolean forward, int scope) {
-        return siblingBook(path, forward, scope, file -> !Prefs.isExcluded(file.getAbsolutePath(), scope));
+        return siblingBook(path, forward, scope, sortModeForScope(scope),
+                file -> !Prefs.isExcluded(file.getAbsolutePath(), scope));
     }
 
     static File siblingBook(String path, boolean forward, int scope, java.util.function.Predicate<File> visible) {
-        if (path == null) return null;
+        return siblingBook(path, forward, scope, 0, visible);
+    }
+
+    static List<File> listSiblingBooks(String path, int scope, int sortMode,
+                                       java.util.function.Predicate<File> visible) {
+        List<File> books = new ArrayList<>();
+        if (path == null) return books;
         try {
             File cur = new File(path);
             File dir = cur.getParentFile();
-            if (dir == null) return null;
+            if (dir == null) return books;
 
             // 🔴 cacheDir 里没有「书」，只有我们自己拷的临时副本（1.10.1 修）。
             //
@@ -547,12 +622,11 @@ public class Util {
             // 判据用「文件名是我们自己的 doc_<16hex>.pdf 命名」，
             // 而不是「path 在 cacheDir 下」—— 后者会误伤用户自己放进
             // 缓存目录的合法文件（虽然罕见），前者更精确。
-            if (isCacheCopyName(cur.getName())) return null;
+            if (isCacheCopyName(cur.getName())) return books;
 
             File[] kids = dir.listFiles();
-            if (kids == null || kids.length == 0) return null;
+            if (kids == null || kids.length == 0) return books;
 
-            List<File> books = new ArrayList<>();
             for (File f : kids) {
                 String n = f.getName();
                 if (n.startsWith(".")) continue;
@@ -562,8 +636,21 @@ public class Util {
                         : f.isFile() && (scope == Prefs.SCOPE_NOVEL ? isNovelName(n) : isPdfName(n));
                 if (valid && visible.test(f)) books.add(f);
             }
+            sortScopedBooks(books, scope, sortMode);
+            return books;
+        } catch (Throwable t) {
+            return new ArrayList<>();
+        }
+    }
+
+    static File siblingBook(String path, boolean forward, int scope, int sortMode,
+                            java.util.function.Predicate<File> visible) {
+        if (path == null) return null;
+        try {
+            File cur = new File(path);
+            if (isCacheCopyName(cur.getName())) return null;
+            List<File> books = listSiblingBooks(path, scope, sortMode, visible);
             if (books.size() < 2) return null;
-            books.sort((a, b) -> naturalCompare(a.getName(), b.getName()));
 
             // 定位当前文件。⚠️ 用绝对路径比对，不能只比文件名：
             // 同名文件在不同目录、或大小写不一致的存储上会认错。
@@ -583,6 +670,27 @@ public class Util {
         } catch (Throwable t) {
             return null;                        // 权限、IO 异常都不该让阅读器崩
         }
+    }
+
+    /** 按进入阅读时拍下的顺序快照找上一卷/下一卷（用于按最近阅读排序时避免打开新书改变顺序导致循环）。 */
+    static File siblingFromSnapshot(List<String> snapshot, String path, boolean forward,
+                                    java.util.function.Predicate<File> visible) {
+        if (snapshot == null || snapshot.size() < 2 || path == null) return null;
+        String curAbs = new File(path).getAbsolutePath();
+        int idx = -1;
+        for (int i = 0; i < snapshot.size(); i++) {
+            if (curAbs.equals(snapshot.get(i))) {
+                idx = i;
+                break;
+            }
+        }
+        if (idx < 0) return null;
+        int step = forward ? 1 : -1;
+        for (int i = idx + step; i >= 0 && i < snapshot.size(); i += step) {
+            File candidate = new File(snapshot.get(i));
+            if (candidate.isFile() && visible.test(candidate)) return candidate;
+        }
+        return null;
     }
 
     /**
