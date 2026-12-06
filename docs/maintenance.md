@@ -4,7 +4,7 @@
 
 - 当前安装包 `dist/本地阅览室-v1.24.67.apk` 为 53,756,669 字节（约 51.27 MiB / 53.76 MB），与 `app/build/final.apk` 及 GitHub Release 公开下载附件 `local-reading-room-v1.24.67.apk` 的 SHA-256 均为 `f8faf9ffa7f47aed52d3911fc453d0a2c383854deb776a2a70856564903fd454`，签名证书沿用 CN=Rita（SHA-256 `c98759c2bb7a99c8eadbb3d664439c0157bc09c41e9da5fed4eddf69484d78af`）。`dist/SHA256.txt` 已按当前目录重新生成，旧版 `dist/本地阅览室-v1.24.66.apk` 已移除，仅保留 v1.24.67 正式包。
 - 修复安装后首页偶发卡在「正在读取本机记录…」：将 `VideoDirectory.neighbors` 去重与定位升级为 `HashSet` + `VideoHistory.fastKey` 的 O(N) 纯内存查找，`VideoHistory.same` 通过 `sameLocalPath`/`sameLeafOrRelative` 消除不同本地文件比较触发的 `File.getCanonicalPath()` 磁盘 I/O，`VideoDirectory.children` 前置隐藏文件与非视频文件过滤；同时为 `WorkspaceView` 首页推荐下一集补充 1.5s 超时保护、全局 `Throwable` 兜底与 `host.runOnUiThread` 投递。
-- 完整构建通过 6 套桌面测试、22 项 UI 契约测试、10 项图标测试、39 项 Rust 测试、minSdk 24 源码（119 个 java）与字节码（298 个 class）双 API 守卫、Android lint（No issues found）、6 处版本口径核对、`dist/SHA256.txt` 校验及 GitHub `releases/latest` 公开直连下载核验；同步清理本次构建中间缓存 2,292 个文件（1,610,408,620 字节，约 1.50 GiB）。
+- 完整构建通过 6 套桌面测试、22 项 UI 契约测试、10 项图标测试、39 项 Rust 测试、minSdk 24 源码（119 个 java）与字节码（298 个 class）双 API 守卫、Android lint（No issues found）、6 处版本口径核对、`dist/SHA256.txt` 校验及 GitHub `releases/latest` 公开直连下载核验；同步清理本次构建中间缓存 2,292 个文件（1,610,408,620 字节，约 1.50 GiB）及 2 个无引用空目录（`app/res/drawable-nodpi`、`app/res/raw`），复核 `app/build/final.apk`、`dist/本地阅览室-v1.24.67.apk`、`build/dependencies/` 与 `app/debug.keystore` 均完好。
 
 ## 2026-12-06 · 本地阅览室 v1.24.66（178）
 
@@ -175,7 +175,7 @@
 
 ## 验证与重新构建
 
-先执行 `tools/run_tests.sh`，再清理构建缓存；历史预设验收日志保留在 `build/ui-presets-implementation/pre-push-tests.log`。当前版本的结果见本文开头。
+先执行 `tools/run_tests.sh`，再清理构建缓存；当前版本的校验与清理结果见本文开头。
 
 完整构建和真机验收结论见 [UI 预设说明](ui-presets.md)。清理不会改变已验证 APK；清理后复核 APK 哈希、原生库对齐、版本一致性、文档链接及 Git 差异。
 
@@ -189,8 +189,11 @@ python -B tools/device_regression/run.py --serial <设备序列号>
 
 # 只检查保留的 APK 和文档，无须重建缓存
 python -B tools/check_native_alignment.py app/build/final.apk
-python -B tools/check_release.py
+python -B tools/check_release.py -v
+python -B tools/make_sha256.py --check
 python -B tools/test_ui_presets.py
+python -B tools/test_build_safety.py
+python -B tools/test_launcher_icon.py
 ```
 
 `.gitignore` 增加 Python 字节码与 pytest/mypy/ruff 缓存规则，避免之后把测试垃圾提交。不要删除 `.git`、签名密钥或源码来节省空间；清理完成后不为验证再做一次完整构建，以免立即重建刚清掉的 1 GB 以上缓存。
