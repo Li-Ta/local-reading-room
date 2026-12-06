@@ -190,6 +190,22 @@ public final class LibraryReliabilityTest {
         }
     }
 
+    private static void homeResumeHidden() {
+        List<HomeResumePins.Hidden> hidden = Arrays.asList(
+                new HomeResumePins.Hidden(Prefs.SCOPE_PDF, "/books/a.pdf", null, 1000L),
+                new HomeResumePins.Hidden(Prefs.SCOPE_NOVEL, "/books/b.txt", null, 2000L));
+        check(HomeResumePins.isHidden(hidden, Prefs.SCOPE_PDF, "/books/a.pdf", null, 1000L),
+                "首页隐藏项在未重新打开时保持隐藏");
+        check(HomeResumePins.isHidden(hidden, Prefs.SCOPE_PDF, "/books/a.pdf", null, -1L),
+                "无打开时间戳的旧记录在隐藏后保持隐藏");
+        check(!HomeResumePins.isHidden(hidden, Prefs.SCOPE_PDF, "/books/a.pdf", null, 1001L),
+                "隐藏后再次打开会重新显示在首页接着看");
+        check(!HomeResumePins.isHidden(hidden, Prefs.SCOPE_COMIC, "/books/a.pdf", null, 500L),
+                "不同板块不误隐藏同路径记录");
+        check(!HomeResumePins.isHidden(hidden, Prefs.SCOPE_PDF, "/books/other.pdf", null, 500L),
+                "未隐藏的其他记录正常显示");
+    }
+
     public static void main(String[] args) throws Exception {
         shelfFolders();
         externalDeletion();
@@ -198,6 +214,7 @@ public final class LibraryReliabilityTest {
         videoRecent();
         videoFolderBlocks();
         novelSort();
+        homeResumeHidden();
         Prefs.NovelPosition first = new Prefs.NovelPosition(0, 3, 500, 1f, true);
         Prefs.NovelPosition last = new Prefs.NovelPosition(2, 3, 120, 1f, true);
         check(first.percent() == 33 && !first.finished, "首章末尾不算全书读完");

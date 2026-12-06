@@ -157,4 +157,14 @@ class PresetUiContracts(unittest.TestCase):
         self.assertIn('sortModeForScope(scope)', util)
         self.assertIn('siblingFromSnapshot(', self.read('PdfActivity'))
 
+    def test_home_resume_hide_preserves_other_records(self):
+        workspace = self.read('WorkspaceView')
+        self.assertIn('actions.add("删除当前记录")', workspace)
+        self.assertIn('resumePins.hide(pin, openedAt)', workspace)
+        self.assertIn('host.showUndo("已从首页隐藏，其他位置记录保留"', workspace)
+        self.assertIn('HomeResumePins.isHidden(', workspace)
+        pins = self.read('HomeResumePins')
+        self.assertIn('home_resume_hidden', pins)
+        self.assertIn('lastOpened <= entry.hiddenAt', pins)
+
 if __name__ == '__main__': unittest.main(verbosity=2)

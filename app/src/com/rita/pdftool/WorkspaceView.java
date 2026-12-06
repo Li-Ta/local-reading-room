@@ -243,7 +243,10 @@ final class WorkspaceView extends LinearLayout {
                 loadingRecords = false; stack.removeView(loading);
                 if (showResume) {
                     if (!resume.isEmpty()) showResumeGroup(resume, true);
-                    else {
+                    else if (!items.isEmpty()) {
+                        titleRow("接着看", "打开文件", () -> host.chooseLocalFile());
+                        addEmpty("首页已隐藏当前记录", "其他位置的记录仍完整保留，重新打开后会再次出现在这里。", false);
+                    } else {
                         titleRow("接着看", "打开文件", () -> host.chooseLocalFile());
                         addEmpty("还没有打开记录", "打开本地文件，阅读或观看进度会出现在这里。", false);
                     }
@@ -294,8 +297,16 @@ final class WorkspaceView extends LinearLayout {
             selected.add(item);
         }
         if (selected.size() == HomeResumePins.LIMIT) return selected;
-        addResumeCandidate(selected, chooseResume(items));
+        List<HomeResumePins.Hidden> hidden = resumePins.hiddenEntries();
+        List<Item> visible = new ArrayList<>(items.size());
         for (Item item : items) {
+            if (!HomeResumePins.isHidden(hidden, item.kind, item.path,
+                    item.video == null ? null : item.video.uri, item.opened)) {
+                visible.add(item);
+            }
+        }
+        addResumeCandidate(selected, chooseResume(visible, hidden));
+        for (Item item : visible) {
             if (selected.size() == HomeResumePins.LIMIT) break;
             if (canResume(item)) addResumeCandidate(selected, item);
         }
@@ -319,7 +330,7 @@ final class WorkspaceView extends LinearLayout {
         return item.active && !item.missing && (item.video == null || videoSettings.resume());
     }
 
-    private Item chooseResume(List<Item> items) {
+    private Item chooseResume(List<Item> items, List<HomeResumePins.Hidden> hidden) {
         if (items.isEmpty()) return null;
         Item newest = items.get(0);
         if (newest.video != null && newest.video.finished) {
@@ -327,10 +338,14 @@ final class WorkspaceView extends LinearLayout {
             if (parent != null) try {
                 VideoDirectory.Child next = VideoDirectory.neighbors(host, parent, newest.video.uri).next;
                 if (next != null && !Thread.currentThread().isInterrupted()) {
-                    VideoHistory.Entry saved = new VideoHistory(host).find(next.uri);
-                    if (saved == null || !saved.finished) {
+                    VideoHistory videoHistory = new VideoHistory(host);
+                    VideoHistory.Entry saved = videoHistory.find(next.uri);
+                    long nextOpened = videoHistory.openedAt(next.uri);
+                    if ((saved == null || !saved.finished)
+                            && !HomeResumePins.isHidden(hidden, HomeResumePins.VIDEO, null, next.uri, nextOpened)) {
                         Item episode = videoItem(new VideoHistory.Entry(next.uri, next.name, saved == null ? 0 : saved.position,
                                 saved == null ? 0 : saved.duration, false, parent));
+                        episode.opened = nextOpened;
                         episode.nextEpisode = true;
                         return episode;
                     }
@@ -579,7 +594,7 @@ final class WorkspaceView extends LinearLayout {
         add(row, 10);
     }
     private void showResumeGroup(List<Item> items, boolean growProgress) {
-        titleRow("接着看", "长按或点 ⋯ 固定", null);
+        titleRow("接着看", "长按或点 ⋯ 管理", null);
         addResume(items.get(0), growProgress);
         for (int i = 1; i < items.size(); i++) add(resumeRow(items.get(i)), 10);
     }
@@ -619,7 +634,7 @@ final class WorkspaceView extends LinearLayout {
         moreBtn.setGravity(Gravity.CENTER);
         moreBtn.setContentDescription("固定或管理此记录");
         moreBtn.setBackground(Ui.touch(host, Color.TRANSPARENT, Palette.press(host), 17));
-        PageMotion.click(moreBtn, v -> itemMenu(item));
+        PageMotion.click(moreBtn, v -> itemMenu(item, true));
         LayoutParams moreLp = new LayoutParams(dp(34), dp(34));
         moreLp.setMarginStart(dp(4));
         row.addView(moreBtn, moreLp);
@@ -627,7 +642,7 @@ final class WorkspaceView extends LinearLayout {
         row.setFocusable(true);
         PageMotion.click(row, v -> open(item));
         PageMotion.coverHover(row, 0f);
-        row.setOnLongClickListener(v -> { itemMenu(item); return true; });
+        row.setOnLongClickListener(v -> { itemMenu(item, true); return true; });
         return row;
     }
 
@@ -654,7 +669,7 @@ final class WorkspaceView extends LinearLayout {
         menuBtn.setGravity(Gravity.CENTER);
         menuBtn.setContentDescription("固定或管理此记录");
         menuBtn.setBackground(Ui.touch(host, Color.TRANSPARENT, Palette.press(host), 16));
-        PageMotion.click(menuBtn, v -> itemMenu(item));
+        PageMotion.click(menuBtn, v -> itemMenu(item, true));
         kickerRow.addView(menuBtn, new LayoutParams(dp(32), dp(32)));
         copy.addView(kickerRow);
         TextView title = Ui.text(host, item.title, 16.5f, ink);
@@ -675,7 +690,7 @@ final class WorkspaceView extends LinearLayout {
         int actionInk = Palette.onPrimary(host);
         go.setTextColor(actionInk);
         PageMotion.click(go, actionInk, v -> open(item));
-        go.setOnLongClickListener(v -> { itemMenu(item); return true; });
+        go.setOnLongClickListener(v -> { itemMenu(item, true); return true; });
         go.setBackground(Ui.touch(host, Palette.primary(host), Palette.press(host), 24));
         go.setPaddingRelative(dp(12), dp(7), dp(12), dp(7));
         LinearLayout footer = new LinearLayout(host);
@@ -698,7 +713,7 @@ final class WorkspaceView extends LinearLayout {
         card.addView(copy, new LayoutParams(0, -2, 1));
         PageMotion.click(card, v -> open(item));
         PageMotion.coverHover(card, 4f);
-        card.setOnLongClickListener(v -> { itemMenu(item); return true; });
+        card.setOnLongClickListener(v -> { itemMenu(item, true); return true; });
         add(card, 10);
     }
     private FrameLayout artwork(Item item, int width) {
@@ -758,7 +773,9 @@ final class WorkspaceView extends LinearLayout {
         if (!new File(item.path).exists()) { host.offerRelocate(item.path, item.kind); return; }
         if (item.kind == 2) host.openNovel(item.path); else host.openPdf(item.path);
     }
-    private void itemMenu(Item item) {
+    private void itemMenu(Item item) { itemMenu(item, false); }
+
+    private void itemMenu(Item item, boolean fromResume) {
         VideoHistory history = item.video == null ? null : new VideoHistory(host);
         boolean favorite = history != null ? history.isFavorite(item.video.uri) : Prefs.isFav(item.kind, item.path);
         Prefs.NovelPosition novel = item.kind == Prefs.FAV_SCOPE_NOVEL ? Prefs.getNovelPosition(item.path) : null;
@@ -767,14 +784,39 @@ final class WorkspaceView extends LinearLayout {
         List<String> actions = new ArrayList<>();
         actions.add(favoriteAction);
         actions.add("打开对应书库");
-        if (finished) actions.add(history != null ? "标为在看" : "标为在读");
+        int finishedAction = -1;
+        if (finished) {
+            finishedAction = actions.size();
+            actions.add(history != null ? "标为在看" : "标为在读");
+        }
         boolean inHome = "home".equals(destination);
         HomeResumePins.Pin pin = new HomeResumePins.Pin(item.kind, item.path, item.video);
         boolean pinned = inHome && HomeResumePins.contains(resumePins.entries(), pin);
-        int pinAction = actions.size();
-        if (inHome) actions.add(pinned ? "取消固定" : "固定到首页");
+        int pinAction = -1;
+        if (inHome) {
+            pinAction = actions.size();
+            actions.add(pinned ? "取消固定" : "固定到首页");
+        }
+        int hideAction = -1;
+        if (inHome && fromResume) {
+            hideAction = actions.size();
+            actions.add("删除当前记录");
+        }
+        final int markActive = finishedAction, pinIndex = pinAction, hideIndex = hideAction;
         AppDialogs.builder(host).setTitle(item.title).setItems(actions.toArray(new String[0]), (d, which) -> {
-            if (which == pinAction && inHome) {
+            if (which == hideIndex) {
+                long openedAt = history != null ? history.openedAt(item.video.uri) : Prefs.getOpenTime(item.path);
+                if (pinned) resumePins.remove(pin, history);
+                resumePins.hide(pin, openedAt);
+                refresh();
+                host.showUndo("已从首页隐藏，其他位置记录保留", () -> {
+                    resumePins.unhide(pin);
+                    if (pinned) resumePins.add(pin, history);
+                    refresh();
+                });
+                return;
+            }
+            if (which == pinIndex) {
                 if (pinned) {
                     resumePins.remove(pin, history);
                     host.toast("已取消固定");
@@ -791,7 +833,7 @@ final class WorkspaceView extends LinearLayout {
                 return;
             }
             if (which == 1) { openLibrary(item.kind); return; }
-            if (which == 2) {
+            if (which == markActive) {
                 if (history != null) history.clearCompletion(item.video.uri);
                 else Prefs.clearNovelCompletion(item.path);
                 host.toast(history != null ? "已标为在看" : "已标为在读");
