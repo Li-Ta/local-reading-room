@@ -189,4 +189,16 @@ class PresetUiContracts(unittest.TestCase):
         self.assertIn('!VideoHistory.same(uri, targetNext)', video)
         self.assertIn('boolean restart = foreground && !isFinishing() && !completed;', video)
 
+    def test_home_loading_and_video_neighbors_avoid_stalls(self):
+        directory = self.read('VideoDirectory')
+        self.assertIn('HashSet<String> seen', directory)
+        self.assertIn('VideoHistory.fastKey(child.uri)', directory)
+        self.assertNotIn('for (Child existing : files)', directory)
+        history = self.read('VideoHistory')
+        self.assertIn('sameLocalPath(', history)
+        self.assertIn('sameLeafOrRelative(', history)
+        workspace = self.read('WorkspaceView')
+        self.assertIn('catch (Throwable error)', workspace)
+        self.assertIn('host.runOnUiThread(() -> {', workspace)
+
 if __name__ == '__main__': unittest.main(verbosity=2)

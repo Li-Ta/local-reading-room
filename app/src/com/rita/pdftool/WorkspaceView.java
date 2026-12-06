@@ -228,17 +228,27 @@ final class WorkspaceView extends LinearLayout {
         final boolean showResume = "home".equals(route) && !allRecent && searchQuery.isEmpty();
         loadingRecords = true;
         recordsThread = new Thread(() -> {
-            List<Item> items = "library".equals(route) ? readLibrary(kind) : readItems("favorites".equals(route), kind);
-            if (!searchQuery.isEmpty()) {
-                String term = searchQuery.toLowerCase(java.util.Locale.ROOT);
-                items.removeIf(item -> !(item.title + " " + (item.path == null ? item.video.uri.toString() : item.path))
-                        .toLowerCase(java.util.Locale.ROOT).contains(term));
+            List<Item> loadedItems = new ArrayList<>();
+            List<Item> loadedResume = Collections.emptyList();
+            String[] loadedPlateHints = null;
+            try {
+                loadedItems = "library".equals(route) ? readLibrary(kind) : readItems("favorites".equals(route), kind);
+                if (!searchQuery.isEmpty()) {
+                    String term = searchQuery.toLowerCase(java.util.Locale.ROOT);
+                    loadedItems.removeIf(item -> !(item.title + " " + (item.path == null ? item.video.uri.toString() : item.path))
+                            .toLowerCase(java.util.Locale.ROOT).contains(term));
+                }
+                if (Thread.currentThread().isInterrupted()) return;
+                loadedResume = showResume ? chooseResumes(loadedItems, kind) : Collections.emptyList();
+                loadedPlateHints = showResume ? buildPlateHints(loadedItems) : null;
+            } catch (Throwable error) {
+                android.util.Log.w(PERF, "workspace_records_failed", error);
             }
             if (Thread.currentThread().isInterrupted()) return;
-            List<Item> resume = showResume ? chooseResumes(items, kind) : Collections.emptyList();
-            String[] plateHints = showResume ? buildPlateHints(items) : null;
-            if (Thread.currentThread().isInterrupted()) return;
-            post(() -> {
+            final List<Item> items = loadedItems;
+            final List<Item> resume = loadedResume;
+            final String[] plateHints = loadedPlateHints;
+            host.runOnUiThread(() -> {
                 if (token != generation || detached || host.isFinishing() || host.isDestroyed()) return;
                 loadingRecords = false; stack.removeView(loading);
                 if (showResume) {
@@ -336,7 +346,11 @@ final class WorkspaceView extends LinearLayout {
         if (newest.video != null && newest.video.finished) {
             Uri parent = newest.video.parent == null ? VideoDirectory.parentOf(newest.video.uri) : newest.video.parent;
             if (parent != null) try {
-                VideoDirectory.Child next = VideoDirectory.neighbors(host, parent, newest.video.uri).next;
+                final long deadline = android.os.SystemClock.uptimeMillis() + 1500L;
+                VideoDirectory.Child next = VideoDirectory.neighbors(host, parent, newest.video.uri,
+                        videoSettings.sort(),
+                        () -> Thread.currentThread().isInterrupted()
+                                || android.os.SystemClock.uptimeMillis() > deadline).next;
                 if (next != null && !Thread.currentThread().isInterrupted()) {
                     VideoHistory videoHistory = new VideoHistory(host);
                     VideoHistory.Entry saved = videoHistory.find(next.uri);

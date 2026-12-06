@@ -2,7 +2,7 @@
 
 > 面向「要改这个项目的人」（包括三个月后的自己）。
 > 项目历史与逐版变更见 [`../CHANGELOG.md`](../CHANGELOG.md)。
-> 本文以 v1.24.66 源码为基准，较早的实现按版本注明。
+> 本文以 v1.24.67 源码为基准，较早的实现按版本注明。
 
 ---
 
@@ -29,9 +29,9 @@ app/src/com/rita/pdftool/          Java 扁平包
 
 `ComicEngine` 也挂在同一个抽象层下，漫画可复用 PDF 的阅读器和封面渲染链路。`ThumbLoader` 另有 EPUB 封面分支：直接读取书内封面，不经过 `PdfEngine`。
 
-### v1.24.59 – v1.24.66 · 排序衔接、首页隐藏、倍速快寻与连播稳定
+### v1.24.59 – v1.24.67 · 排序衔接、首页隐藏、倍速快寻与连播稳定
 
-- **视频倍速快寻与连播防重播（1.24.65 – 1.24.66）**：新增 `VideoSeek` 统一寻帧定位与关键帧落地判断；`VideoPlayback` 平台引擎改用 `MediaPlayer.SEEK_CLOSEST_SYNC`、LibVLC 启用 `setTime(target, true)` 与 `--file-caching=150`，并在串行队列合并连续排队寻帧（`drainQueuedSeek`），配合 `seekSerial` 与界面进度条精确对齐。1.24.66 将平台监听器统一串行至 `EngineThread.IO`，`VideoCompletion.reachedEnd` 按倍速自适应片尾容差，播完后阻断回退重播与 `applyRate` 隐式重启；`VideoDirectory` 与 `VideoActivity` 缓存同目录有序列表定位下一集并显式拦截自跳，修复播完切集时 `surfaceDestroyed` / `onResume` 误重启当前视频的问题。
+- **视频倍速快寻、连播防重播与首页加载防卡死（1.24.65 – 1.24.67）**：新增 `VideoSeek` 统一寻帧定位与关键帧落地判断；`VideoPlayback` 平台引擎改用 `MediaPlayer.SEEK_CLOSEST_SYNC`、LibVLC 启用 `setTime(target, true)` 与 `--file-caching=150`，并在串行队列合并连续排队寻帧（`drainQueuedSeek`），配合 `seekSerial` 与界面进度条精确对齐。1.24.66 将平台监听器统一串行至 `EngineThread.IO`，`VideoCompletion.reachedEnd` 按倍速自适应片尾容差，播完后阻断回退重播与 `applyRate` 隐式重启；`VideoDirectory` 与 `VideoActivity` 缓存同目录有序列表定位下一集并显式拦截自跳，修复播完切集时 `surfaceDestroyed` / `onResume` 误重启当前视频的问题。1.24.67 将 `VideoDirectory.neighbors` 升级为 `HashSet` + `VideoHistory.fastKey` 的 O(N) 纯内存去重定位、`VideoHistory.same` 消除不同本地文件的冗余 `canonicalPath` 磁盘调用、`VideoDirectory.children` 前置非视频过滤，并为 `WorkspaceView` 后台加载补充 1.5s 推荐超时、异常兜底与 `host.runOnUiThread` 投递。
 
 - **排序一致的同目录连播（1.24.60 – 1.24.63）**：PDF、漫画、小说与视频的上一卷 / 下一卷、上一集 / 下一集统一跟随各书库当前排序。视频由 `VideoDirectory.compareVideos` 供 `VideoShelf` 与 `VideoDirectory.neighbors` 共用；书籍由 `Util.siblingBook` 按板块分发至 `sortFiles` / `sortComics` / `sortNovels`（同值以文件名自然序兜底）。PDF 选用「按最近阅读」排序时，`PdfActivity` 在打开目录首卷时捕获 `readOrderSnapshot` 并经 `Util.siblingFromSnapshot` 推进，避免写入最新打开时间引发回绕循环。卷末关闭自动续接时由 `ReaderDialogs.offerAutoNextVolume` 提供一键开启并换卷；视频播放器顶栏「更多 / 选集」及三类阅读页右上角菜单均提供页内连播开关。
 - **首页「接着看」独立隐藏（1.24.64）**：`HomeResumePins` 在 `video_history` 共享偏好中以 `home_resume_hidden` 独立存储首页隐藏项与时间戳（`hiddenAt`）。在 `WorkspaceView` 首页「接着看」长按或点 `⋯` 选择「删除当前记录」仅写入隐藏名单并取消该项固定，不触碰各板块「最近」、收藏、进度或原文件；底部提供一键撤销，且后续再次打开该文件（打开时间晚于 `hiddenAt`）或重新固定时自动恢复显示。

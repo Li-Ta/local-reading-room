@@ -3,6 +3,13 @@
 > 逐版变更，**新到旧**。架构与线程模型的说明在 [`docs/architecture.md`](docs/architecture.md)。
 > README 只留定位、构建、实测数据与踩坑记录。
 
+## 1.24.67（179，2026-12-06）· 修复首页偶发卡在「正在读取本机记录」
+
+- **修复首页一直显示「正在读取本机记录…」**：
+  - 将 `VideoDirectory.neighbors` 去重与定位由 O(N²) 改为基于 `HashSet` 与 `VideoHistory.fastKey` 的 O(N) 内存查找，并在 `VideoHistory.same` 中避免对不同文件名的本地路径重复执行 `File.getCanonicalPath()` 磁盘系统调用，消除看完大目录视频后首页推荐下一集卡死后台线程的问题；
+  - 优化 `VideoDirectory.children` 过滤顺序，跳过隐藏文件与非视频文件后再做规范路径检查，大幅减少大目录扫描 I/O；
+  - 加固 `WorkspaceView` 后台加载链路：为首页推荐下一集增加 1.5 秒超时保护，增加全局异常捕获与 `host.runOnUiThread` 投递，确保首页在任何情况下都能可靠完成渲染。
+
 ## 1.24.66（178，2026-12-06）· 修复视频连播偶发反复重播当前集
 
 - **修复连续观看视频后反复播放当前集、无法跳下一集**：

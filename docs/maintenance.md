@@ -1,5 +1,11 @@
 # 项目维护与产物保留
 
+## 2026-12-06 · 本地阅览室 v1.24.67（179）
+
+- 当前安装包 `dist/本地阅览室-v1.24.67.apk` 为 53,756,669 字节（约 51.27 MiB / 53.76 MB），与 `app/build/final.apk` 及 GitHub Release 公开下载附件 `local-reading-room-v1.24.67.apk` 的 SHA-256 均为 `f8faf9ffa7f47aed52d3911fc453d0a2c383854deb776a2a70856564903fd454`，签名证书沿用 CN=Rita（SHA-256 `c98759c2bb7a99c8eadbb3d664439c0157bc09c41e9da5fed4eddf69484d78af`）。`dist/SHA256.txt` 已按当前目录重新生成，旧版 `dist/本地阅览室-v1.24.66.apk` 已移除，仅保留 v1.24.67 正式包。
+- 修复安装后首页偶发卡在「正在读取本机记录…」：将 `VideoDirectory.neighbors` 去重与定位升级为 `HashSet` + `VideoHistory.fastKey` 的 O(N) 纯内存查找，`VideoHistory.same` 通过 `sameLocalPath`/`sameLeafOrRelative` 消除不同本地文件比较触发的 `File.getCanonicalPath()` 磁盘 I/O，`VideoDirectory.children` 前置隐藏文件与非视频文件过滤；同时为 `WorkspaceView` 首页推荐下一集补充 1.5s 超时保护、全局 `Throwable` 兜底与 `host.runOnUiThread` 投递。
+- 完整构建通过 6 套桌面测试、22 项 UI 契约测试、10 项图标测试、39 项 Rust 测试、minSdk 24 源码（119 个 java）与字节码（298 个 class）双 API 守卫、Android lint（No issues found）、6 处版本口径核对、`dist/SHA256.txt` 校验及 GitHub `releases/latest` 公开直连下载核验；同步清理本次构建中间缓存 2,292 个文件（1,610,408,620 字节，约 1.50 GiB）。
+
 ## 2026-12-06 · 本地阅览室 v1.24.66（178）
 
 - 当前安装包 `dist/本地阅览室-v1.24.66.apk` 为 53,756,669 字节（约 51.27 MiB / 53.76 MB），与 `app/build/final.apk` 及 GitHub Release 公开下载附件 `local-reading-room-v1.24.66.apk` 的 SHA-256 均为 `cecc01014c02189111ff83e821f06f3e6b17286a83ce216c3313056f66a76c15`，签名证书沿用 CN=Rita（SHA-256 `c98759c2bb7a99c8eadbb3d664439c0157bc09c41e9da5fed4eddf69484d78af`）。`dist/SHA256.txt` 已按当前目录重新生成，旧版 `dist/本地阅览室-v1.24.64.apk`、`dist/本地阅览室-v1.24.65.apk` 已移除，仅保留 v1.24.66 正式包。

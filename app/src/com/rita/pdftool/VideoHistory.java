@@ -145,6 +145,9 @@ final class VideoHistory {
     static boolean same(Uri a, Uri b) {
         if (a == null || b == null) return false;
         if (a.equals(b)) return true;
+        if (isLocalFile(a) && isLocalFile(b)) {
+            return sameLocalPath(a.getPath(), b.getPath());
+        }
         if (isLocalFile(a) || isLocalFile(b)) {
             String left = isLocalFile(a) ? Util.canonicalPath(a.getPath()) : LocalDocuments.path(a, false);
             String right = isLocalFile(b) ? Util.canonicalPath(b.getPath()) : LocalDocuments.path(b, false);
@@ -153,6 +156,37 @@ final class VideoHistory {
         if (!java.util.Objects.equals(a.getAuthority(), b.getAuthority())) return false;
         try { return DocumentsContract.getDocumentId(a).equals(DocumentsContract.getDocumentId(b)); }
         catch (IllegalArgumentException e) { return false; }
+    }
+
+    static boolean sameLocalPath(String left, String right) {
+        if (left == null || right == null) return false;
+        if (left.equals(right)) return true;
+        if (!sameLeafOrRelative(left, right)) return false;
+        return Util.canonicalPath(left).equals(Util.canonicalPath(right));
+    }
+
+    private static boolean sameLeafOrRelative(String left, String right) {
+        if (left.endsWith("/") || right.endsWith("/")
+                || left.contains("/./") || right.contains("/./")
+                || left.contains("/../") || right.contains("/../")
+                || left.endsWith("/.") || right.endsWith("/.")
+                || left.endsWith("/..") || right.endsWith("/..")) return true;
+        int leftSlash = left.lastIndexOf('/');
+        int rightSlash = right.lastIndexOf('/');
+        String leftName = leftSlash >= 0 ? left.substring(leftSlash + 1) : left;
+        String rightName = rightSlash >= 0 ? right.substring(rightSlash + 1) : right;
+        return leftName.equals(rightName);
+    }
+
+    /** Fast in-memory identity key for O(N) deduplication and lookup without disk I/O. */
+    static String fastKey(Uri uri) {
+        if (uri == null) return "";
+        if (isLocalFile(uri)) return "f:" + uri.getPath();
+        if (isDocument(uri)) {
+            try { return "d:" + uri.getAuthority() + ":" + DocumentsContract.getDocumentId(uri); }
+            catch (IllegalArgumentException ignored) { }
+        }
+        return "u:" + uri.toString();
     }
 
     static Entry lookup(List<Entry> entries, Uri uri) {

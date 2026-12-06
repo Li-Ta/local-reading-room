@@ -50,11 +50,13 @@ final class VideoDirectory {
             for (File file : files) {
                 if (cancelled.getAsBoolean()) break;
                 String name = file.getName();
-                if (name.startsWith(".") || !file.getCanonicalFile().equals(file.getAbsoluteFile())) continue;
+                if (name.startsWith(".")) continue;
                 boolean dir = file.isDirectory();
+                if (!dir && !VideoFormats.accepts(name, null)) continue;
                 Uri child = Uri.fromFile(file);
-                if (dir ? !VideoFolderBlocks.blocks(child, blocked) : file.isFile() && VideoFormats.accepts(name, null))
-                    children.add(new Child(child, name, dir, file.lastModified(), dir ? -1 : file.length()));
+                if (dir ? VideoFolderBlocks.blocks(child, blocked) : !file.isFile()) continue;
+                if (!file.getCanonicalFile().equals(file.getAbsoluteFile())) continue;
+                children.add(new Child(child, name, dir, file.lastModified(), dir ? -1 : file.length()));
             }
             return children;
         }
@@ -95,8 +97,14 @@ final class VideoDirectory {
     }
 
     static Neighbors neighbors(Context context, Uri parent, Uri video, int sortMode) throws IOException {
-        return neighbors(children(context, parent, new VideoFolderBlocks(context).entries(),
-                () -> Thread.currentThread().isInterrupted()), video, sortMode);
+        return neighbors(context, parent, video, sortMode, () -> Thread.currentThread().isInterrupted());
+    }
+
+    static Neighbors neighbors(Context context, Uri parent, Uri video, int sortMode,
+                               BooleanSupplier cancelled) throws IOException {
+        List<Child> list = children(context, parent, new VideoFolderBlocks(context).entries(), cancelled);
+        if (cancelled.getAsBoolean()) return new Neighbors();
+        return neighbors(list, video, sortMode);
     }
 
     static Neighbors neighbors(List<Child> entries, Uri video) {
@@ -112,36 +120,54 @@ final class VideoDirectory {
         });
         List<Child> files = new ArrayList<>(raw.size());
         List<Uri> ordered = new ArrayList<>(raw.size());
+        java.util.HashSet<String> seen = new java.util.HashSet<>(raw.size() * 2 + 1);
         for (Child child : raw) {
-            boolean duplicate = false;
-            for (Child existing : files) {
-                if (VideoHistory.same(existing.uri, child.uri)) { duplicate = true; break; }
-            }
-            if (!duplicate) {
+            if (seen.add(VideoHistory.fastKey(child.uri))) {
                 files.add(child);
                 ordered.add(child.uri);
             }
         }
         Neighbors result = new Neighbors();
         result.ordered = ordered;
-        for (int i = 0; i < files.size(); i++) if (VideoHistory.same(video, files.get(i).uri)) {
+        int i = findIndex(ordered, video);
+        if (i >= 0) {
             if (i > 0) result.previous = files.get(i - 1);
             if (i + 1 < files.size()) result.next = files.get(i + 1);
-            break;
         }
         return result;
     }
 
-    static Uri[] adjacentInList(List<Uri> ordered, Uri current) {
-        if (ordered == null || ordered.isEmpty() || current == null) return null;
+    private static int findIndex(List<Uri> ordered, Uri target) {
+        if (ordered == null || ordered.isEmpty() || target == null) return -1;
+        String targetKey = VideoHistory.fastKey(target);
         for (int i = 0; i < ordered.size(); i++) {
-            if (VideoHistory.same(current, ordered.get(i))) {
-                Uri prev = i > 0 ? ordered.get(i - 1) : null;
-                Uri next = i + 1 < ordered.size() ? ordered.get(i + 1) : null;
-                return new Uri[]{prev, next};
+            if (targetKey.equals(VideoHistory.fastKey(ordered.get(i)))) return i;
+        }
+        String targetCanonical = VideoHistory.isLocalFile(target)
+                ? Util.canonicalPath(target.getPath()) : LocalDocuments.path(target, false);
+        if (targetCanonical != null) {
+            for (int i = 0; i < ordered.size(); i++) {
+                Uri item = ordered.get(i);
+                if (!VideoHistory.isLocalFile(item)) continue;
+                String path = item.getPath();
+                if (targetCanonical.equals(path) || VideoHistory.sameLocalPath(targetCanonical, path)) return i;
             }
         }
-        return null;
+        if (VideoHistory.isDocument(target)) {
+            for (int i = 0; i < ordered.size(); i++) {
+                Uri item = ordered.get(i);
+                if (VideoHistory.isDocument(item) && VideoHistory.same(target, item)) return i;
+            }
+        }
+        return -1;
+    }
+
+    static Uri[] adjacentInList(List<Uri> ordered, Uri current) {
+        int i = findIndex(ordered, current);
+        if (i < 0) return null;
+        Uri prev = i > 0 ? ordered.get(i - 1) : null;
+        Uri next = i + 1 < ordered.size() ? ordered.get(i + 1) : null;
+        return new Uri[]{prev, next};
     }
 
     static Uri parentOf(Uri video) {
