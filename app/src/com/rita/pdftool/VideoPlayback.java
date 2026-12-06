@@ -173,17 +173,17 @@ final class VideoPlayback {
         mp.setOnVideoSizeChangedListener((p, w, h) -> {
             if (current(mp) && w > 0 && h > 0) emit(() -> listener.onAspect(this, w / (double) h));
         });
-        mp.setOnPreparedListener(p -> {
-            if (!current(mp)) return;
+        mp.setOnPreparedListener(p -> post(() -> {
+            if (!current(mp) || ended) return;
             try {
                 if (mp.getVideoWidth() <= 0 || mp.getVideoHeight() <= 0 || hasPlatformSubtitles(mp)) { fallback(); return; }
                 emitAspect(mp.getVideoWidth(), mp.getVideoHeight(), 1, 1);
                 becomeReady();
             } catch (RuntimeException e) { fallback(); }
-        });
-        mp.setOnCompletionListener(p -> { if (current(mp)) completed(); });
+        }));
+        mp.setOnCompletionListener(p -> post(() -> { if (current(mp)) completed(); }));
         mp.setOnSeekCompleteListener(p -> post(() -> {
-            if (!current(mp)) return;
+            if (!current(mp) || ended) return;
             boolean hasQueued;
             synchronized (seekLock) { hasQueued = queuedSeekTarget >= 0; }
             if (hasQueued) return;
@@ -196,7 +196,7 @@ final class VideoPlayback {
             }
         }));
         mp.setOnErrorListener((p, what, extra) -> {
-            if (current(mp)) fallback();
+            post(() -> { if (current(mp)) fallback(); });
             return true;
         });
         long length = descriptor.getLength();
@@ -218,13 +218,32 @@ final class VideoPlayback {
     }
 
     private void fallback() {
-        if (cancelled) return;
+        if (cancelled || ended) return;
+        int total = length();
+        int observed = Math.max(lastPlayingPosition, lastPosition);
+        if (seekTarget >= 0) observed = Math.max(observed, seekTarget);
+        // 平台解码器在片尾 EOS 边缘偶发报错时，直接按播完结束，避免切 VLC 从头重播当前视频。
+        if (ready && VideoCompletion.reachedEnd(total, observed, rate)) {
+            completed();
+            return;
+        }
         releasePlatform();
         fastPath = ready = false;
         lastPlayingPosition = -1;
         knownDuration = 0;
         trackDirty = true;
-        try { openVlc(); }
+        // 重新打开文件描述符，避免前一个解码器残留文件游标偏移。
+        if (descriptor != null) {
+            try { descriptor.close(); } catch (IOException ignored) { }
+            descriptor = null;
+        }
+        try {
+            descriptor = app.getContentResolver().openAssetFileDescriptor(uri, "r");
+            if (descriptor == null) throw new FileNotFoundException("No local file descriptor");
+            if (cancelled) return;
+            openVlc();
+        } catch (SecurityException e) { fail(Failure.PERMISSION, e); }
+        catch (FileNotFoundException e) { fail(Failure.MISSING, e); }
         catch (RuntimeException | LinkageError e) { fail(Failure.DECODE, e); }
     }
 
@@ -343,14 +362,25 @@ final class VideoPlayback {
     private void completed() {
         if (!ready) { fail(Failure.DECODE, null); return; }
         if (ended) return;
+        int total = length();
+        int live = 0;
+        try {
+            live = millis(platform != null ? platform.getCurrentPosition() : player != null ? player.getTime() : 0);
+        } catch (RuntimeException ignored) { }
+        int observed = Math.max(lastPlayingPosition, live);
+        if (seekTarget >= 0) observed = Math.max(observed, seekTarget);
         // Android completion and VLC EndReached report the end of the decoded stream, not
         // whether a truncated stream actually reached the advertised runtime.
         // https://developer.android.com/reference/android/media/MediaPlayer.OnCompletionListener
-        if (!VideoCompletion.reachedEnd(length(), lastPlayingPosition)) {
+        if (!VideoCompletion.reachedEnd(total, observed, rate)) {
             fail(Failure.DECODE, null);
             return;
         }
         ended = true;
+        wantsPlay = false;
+        EngineThread.IO.removeCallbacks(tick);
+        EngineThread.IO.removeCallbacks(runQueuedSeek);
+        synchronized (seekLock) { queuedSeekTarget = -1; }
         emit(() -> listener.onEnd(this));
     }
 
@@ -377,8 +407,9 @@ final class VideoPlayback {
     }
 
     private void applyRate() {
+        if (cancelled || ended || !ready) return;
         if (player != null) player.setRate(rate);
-        else if (platform != null && platform.isPlaying()) {
+        else if (platform != null && wantsPlay && platform.isPlaying()) {
             try {
                 android.media.PlaybackParams params = platform.getPlaybackParams();
                 if (params.getSpeed() != rate) platform.setPlaybackParams(params.setSpeed(rate));

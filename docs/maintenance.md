@@ -1,5 +1,12 @@
 # 项目维护与产物保留
 
+## 2026-12-06 · 本地阅览室 v1.24.66（178）
+
+- 当前安装包 `dist/本地阅览室-v1.24.66.apk` 为 53,756,669 字节（约 51.27 MiB / 53.76 MB），与 `app/build/final.apk` 及 GitHub Release 公开下载附件 `local-reading-room-v1.24.66.apk` 的 SHA-256 均为 `cecc01014c02189111ff83e821f06f3e6b17286a83ce216c3313056f66a76c15`，签名证书沿用 CN=Rita（SHA-256 `c98759c2bb7a99c8eadbb3d664439c0157bc09c41e9da5fed4eddf69484d78af`）。`dist/SHA256.txt` 已按当前目录重新生成，旧版 `dist/本地阅览室-v1.24.64.apk`、`dist/本地阅览室-v1.24.65.apk` 已移除，仅保留 v1.24.66 正式包。
+- `v1.24.65 – v1.24.66` 连续完成两项视频播放关键修复：新增 `VideoSeek` 并将平台引擎切为 `SEEK_CLOSEST_SYNC`、LibVLC 启用 `setTime(target, true)` 与 `--file-caching=150` 且合并排队寻帧（`drainQueuedSeek` + `seekSerial`），消除倍速下拖动进度条卡顿；随后将 `VideoPlayback` 平台监听器统一串行至 `EngineThread.IO`，`VideoCompletion.reachedEnd` 按倍速自适应片尾容差，阻断播完后错误回退、`applyRate` 隐式重启与 `surfaceDestroyed`/`onResume` 误重置，并在 `VideoDirectory`/`VideoActivity` 缓存同目录有序列表定位下一集且显式拦截自跳，修复连续观看后反复重播当前集的问题。
+- 完整构建通过 6 套桌面测试、21 项 UI 契约测试、10 项图标测试、39 项 Rust 测试、minSdk 24 源码（119 个 java）与字节码（298 个 class）双 API 守卫、Android lint（No issues found）、6 处版本口径核对、`dist/SHA256.txt` 校验及 GitHub `releases/latest` 公开直连下载核验。
+- 清理项目内被 Git 忽略的编译中间缓存与临时产物共 **2,292 个文件**，释放 **1,610,399,850 字节（约 1,535.80 MiB / 1.50 GiB）**，涵盖 `rust/target/`、`rust/.cargo/`、`third_party/unrar/out/`、`tools/__pycache__/` 与 `app/build/` 中间产物（保留 `app/build/final.apk`、`build/dependencies/` 与 `app/debug.keystore`）。清理前后 `app/build/final.apk` 与 `dist/本地阅览室-v1.24.66.apk` 哈希核验一致；同步更新 `CHANGELOG.md`、`README.md`、`docs/architecture.md`、`docs/maintenance.md` 与 `dist/使用说明.txt`。
+
 ## 2026-12-06 · 本地阅览室 v1.24.64（176）
 
 - 当前安装包 `dist/本地阅览室-v1.24.64.apk` 为 53,756,669 字节（约 51.27 MiB / 53.76 MB），与 `app/build/final.apk` 及 GitHub Release 公开下载附件 `local-reading-room-v1.24.64.apk` 的 SHA-256 均为 `155caa759cc34e004bc247b06e7727e0e36e06de9ccac4dc67759c88453b3a78`，签名证书沿用 CN=Rita（SHA-256 `c98759c2bb7a99c8eadbb3d664439c0157bc09c41e9da5fed4eddf69484d78af`）。`dist/SHA256.txt` 已按当前目录重新生成（仅保留 v1.24.64 正式包）。

@@ -3,6 +3,13 @@
 > 逐版变更，**新到旧**。架构与线程模型的说明在 [`docs/architecture.md`](docs/architecture.md)。
 > README 只留定位、构建、实测数据与踩坑记录。
 
+## 1.24.66（178，2026-12-06）· 修复视频连播偶发反复重播当前集
+
+- **修复连续观看视频后反复播放当前集、无法跳下一集**：
+  - `VideoPlayback` 将平台 `MediaPlayer` 监听器统一串行到 `EngineThread.IO`，阻断播完后错误回调触发回退 LibVLC 重播、倍速回调（`setPlaybackParams`）隐式重启，以及中途回退复用旧 `AssetFileDescriptor` 游标的问题；
+  - `VideoCompletion.reachedEnd` 按当前倍速自适应调整片尾判定容差，并综合实时进度与最近播放位置判断播完，避免 2×/3× 倍速或短视频误判为未播完；
+  - `VideoDirectory` 与 `VideoActivity` 缓存同目录排序列表用于连播定位，显式拦截 `next` 指向当前视频，同时避免播完切集期间 `surfaceDestroyed` / `onResume` 把状态重置为重播当前集。
+
 ## 1.24.65（177，2026-12-06）· 优化倍速观看拖动进度条流畅度
 
 - **修复视频倍速下拖动进度条卡顿**：Android 系统解码器改用 `SEEK_CLOSEST_SYNC`、LibVLC 启用 `setTime(target, true)` 快速关键帧寻帧并收紧本地文件缓冲（`--file-caching=150`），避免 2×/3× 倍速下解码器逐帧追赶整段 GOP 造成停顿。

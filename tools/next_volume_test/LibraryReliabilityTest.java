@@ -224,6 +224,12 @@ public final class LibraryReliabilityTest {
         check(VideoSeek.pollDelayMs(true, true) == VideoSeek.SEEK_POLL_MS
                         && VideoSeek.pollDelayMs(true, false) == VideoSeek.NORMAL_POLL_MS,
                 "寻帧期间加快采样节奏并在落地后恢复常规轮询");
+        check(VideoCompletion.reachedEnd(5000, 3900, 2f),
+                "2×倍速短视频在片尾采样容差内正常判定播完");
+        check(!VideoCompletion.reachedEnd(60000, 20000, 2f),
+                "2×倍速播放中途截断仍判定未播完");
+        check(VideoCompletion.reachedEnd(60000, 58300, 3f),
+                "3×倍速长视频片尾采样容差内正常判定播完");
     }
 
     public static void main(String[] args) throws Exception {

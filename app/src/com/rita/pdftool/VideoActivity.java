@@ -53,6 +53,9 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     private boolean keepScreenOnApplied;
     private final java.util.List<android.app.AlertDialog> activeDialogs = new java.util.ArrayList<>();
     private Uri parent, previous, next;
+    private Uri playlistParent;
+    private int playlistSort = -1;
+    private java.util.List<Uri> playlist;
     private boolean loadingNeighbors, pendingAutoNext;
     private int mediaGeneration;
     private boolean retryPermission;
@@ -376,9 +379,9 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
             @Override public void surfaceDestroyed(SurfaceHolder holder) {
                 surfaceReady = false;
                 if (playback == null) return;
-                boolean restart = foreground && !isFinishing();
+                boolean restart = foreground && !isFinishing() && !completed;
                 if (prepared) { capturePosition(); store(); }
-                autoplay = restart && playRequested && !completed;
+                autoplay = restart && playRequested;
                 releasePlayer();
                 if (restart) openPlayer();
             }
@@ -473,8 +476,16 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         store();
         updateControls();
         if (foreground && settings.autoNext()) {
-            if (next != null) ui.post(() -> { if (foreground && completed && next != null && settings.autoNext()) switchEpisode(next, true); });
-            else pendingAutoNext = loadingNeighbors;
+            if (next != null) {
+                final Uri targetNext = next;
+                final int gen = mediaGeneration;
+                ui.post(() -> {
+                    if (gen == mediaGeneration && foreground && completed && settings.autoNext()
+                            && targetNext != null && !VideoHistory.same(uri, targetNext)) {
+                        switchEpisode(targetNext, true);
+                    }
+                });
+            } else pendingAutoNext = loadingNeighbors;
         }
     }
 
@@ -496,7 +507,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
                 autoplay = true;
             }
             if (playback != null) playback.play(playRequested);
-            else if (!opening && (recoverButton.getVisibility() != View.VISIBLE || autoplay)) openPlayer();
+            else if (!opening && !completed && (recoverButton.getVisibility() != View.VISIBLE || autoplay)) openPlayer();
             else startWhenReady();
             ui.post(ticker);
             scheduleHide();
@@ -602,7 +613,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     }
 
     private void togglePlayback() {
-        if (!foreground || locked || !prepared) return;
+        if (!foreground || locked || (!prepared && !completed)) return;
         if (completed) {
             watchedToEnd = false;
             releasePlayer();
@@ -657,14 +668,14 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
 
     private void updateControls() {
         boolean playing = playing();
-        play.setEnabled(prepared);
+        play.setEnabled(prepared || completed);
         favorite.setEnabled(prepared);
         String label = prepared && playRequested && !completed ? "暂停" : completed ? "重播" : "播放";
         if (!TextUtils.equals(label, play.getContentDescription())) {
             play.setContentDescription(label);
             setKeyIcon(play, "暂停".equals(label) ? R.drawable.ic_pause : R.drawable.ic_play, true);
         }
-        playPulse.setVisibility(prepared && (!playRequested || completed) ? View.VISIBLE : View.INVISIBLE);
+        playPulse.setVisibility((prepared && !playRequested) || completed ? View.VISIBLE : View.INVISIBLE);
         boolean canSeek = canSeek();
         timeline.setEnabled(canSeek);
         backTen.setEnabled(canSeek);
@@ -823,27 +834,47 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     private void findNeighbors() {
         int token = ++mediaGeneration;
         Uri folder = parent, playing = uri;
+        int sortMode = settings.sort();
         previous = next = null;
         episodeButton.setVisibility(View.GONE);
+        if (folder != null && folder.equals(playlistParent) && sortMode == playlistSort && playlist != null) {
+            Uri[] cached = VideoDirectory.adjacentInList(playlist, playing);
+            if (cached != null) {
+                loadingNeighbors = false;
+                previous = cached[0];
+                next = cached[1];
+                updateEpisodeButtons();
+                episodeButton.setVisibility(previous != null || next != null ? View.VISIBLE : View.GONE);
+                return;
+            }
+        }
         loadingNeighbors = folder != null;
         updateEpisodeButtons();
         if (!loadingNeighbors) return;
         android.content.Context app = getApplicationContext();
         DIRECTORY_IO.execute(() -> {
             Uri before = null, after = null;
+            java.util.List<Uri> ordered = null;
             try {
-                VideoDirectory.Neighbors adjacent = VideoDirectory.neighbors(app, folder, playing);
+                VideoDirectory.Neighbors adjacent = VideoDirectory.neighbors(app, folder, playing, sortMode);
                 before = adjacent.previous == null ? null : adjacent.previous.uri;
                 after = adjacent.next == null ? null : adjacent.next.uri;
+                ordered = adjacent.ordered;
             } catch (java.io.IOException | RuntimeException ignored) { }
             Uri prev = before, following = after;
+            java.util.List<Uri> snapshot = ordered;
             runOnUiThread(() -> {
                 if (token != mediaGeneration || isDestroyed() || isFinishing()) return;
                 loadingNeighbors = false;
-                previous = prev;
-                next = following;
+                if (snapshot != null && !snapshot.isEmpty()) {
+                    playlistParent = folder;
+                    playlistSort = sortMode;
+                    playlist = snapshot;
+                }
+                previous = prev != null && !VideoHistory.same(uri, prev) ? prev : null;
+                next = following != null && !VideoHistory.same(uri, following) ? following : null;
                 updateEpisodeButtons();
-                episodeButton.setVisibility(prev != null || following != null ? View.VISIBLE : View.GONE);
+                episodeButton.setVisibility(previous != null || next != null ? View.VISIBLE : View.GONE);
                 if (pendingAutoNext && foreground && completed && next != null && settings.autoNext()) switchEpisode(next, true);
                 pendingAutoNext = false;
             });
@@ -1017,6 +1048,8 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
                         return;
                     }
                     parent = folder;
+                    playlistParent = null;
+                    playlist = null;
                     switchEpisode(target, true);
                 }).setNegativeButton("取消", null).show();
     }

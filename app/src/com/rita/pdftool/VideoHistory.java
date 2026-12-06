@@ -143,10 +143,11 @@ final class VideoHistory {
     }
 
     static boolean same(Uri a, Uri b) {
+        if (a == null || b == null) return false;
         if (a.equals(b)) return true;
         if (isLocalFile(a) || isLocalFile(b)) {
-            String left = isLocalFile(a) ? a.getPath() : LocalDocuments.path(a, false);
-            String right = isLocalFile(b) ? b.getPath() : LocalDocuments.path(b, false);
+            String left = isLocalFile(a) ? Util.canonicalPath(a.getPath()) : LocalDocuments.path(a, false);
+            String right = isLocalFile(b) ? Util.canonicalPath(b.getPath()) : LocalDocuments.path(b, false);
             return left != null && left.equals(right);
         }
         if (!java.util.Objects.equals(a.getAuthority(), b.getAuthority())) return false;

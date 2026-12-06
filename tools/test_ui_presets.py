@@ -179,4 +179,14 @@ class PresetUiContracts(unittest.TestCase):
         self.assertIn('pendingSeekSerial = playback.seek(position)', video)
         self.assertIn('playbackState.seekSerial < pendingSeekSerial', video)
 
+    def test_video_completion_prevents_replay_loop_on_error_and_switch(self):
+        playback = self.read('VideoPlayback')
+        self.assertIn('if (cancelled || ended) return;', playback)
+        self.assertIn('VideoCompletion.reachedEnd(total, observed, rate)', playback)
+        self.assertIn('if (cancelled || ended || !ready) return;', playback)
+        video = self.read('VideoActivity')
+        self.assertIn('VideoDirectory.adjacentInList(playlist, playing)', video)
+        self.assertIn('!VideoHistory.same(uri, targetNext)', video)
+        self.assertIn('boolean restart = foreground && !isFinishing() && !completed;', video)
+
 if __name__ == '__main__': unittest.main(verbosity=2)

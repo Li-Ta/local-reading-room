@@ -79,6 +79,7 @@ final class VideoDirectory {
 
     static final class Neighbors {
         Child previous, next;
+        List<Uri> ordered;
     }
 
     static int compareVideos(String nameA, long modifiedA, long bytesA,
@@ -103,19 +104,44 @@ final class VideoDirectory {
     }
 
     static Neighbors neighbors(List<Child> entries, Uri video, int sortMode) {
-        List<Child> files = new ArrayList<>();
-        for (Child child : entries) if (!child.folder) files.add(child);
-        files.sort((a, b) -> {
+        List<Child> raw = new ArrayList<>();
+        for (Child child : entries) if (!child.folder) raw.add(child);
+        raw.sort((a, b) -> {
             int order = compareVideos(a.name, a.modified, a.bytes, b.name, b.modified, b.bytes, sortMode);
             return order != 0 ? order : a.uri.toString().compareTo(b.uri.toString());
         });
+        List<Child> files = new ArrayList<>(raw.size());
+        List<Uri> ordered = new ArrayList<>(raw.size());
+        for (Child child : raw) {
+            boolean duplicate = false;
+            for (Child existing : files) {
+                if (VideoHistory.same(existing.uri, child.uri)) { duplicate = true; break; }
+            }
+            if (!duplicate) {
+                files.add(child);
+                ordered.add(child.uri);
+            }
+        }
         Neighbors result = new Neighbors();
+        result.ordered = ordered;
         for (int i = 0; i < files.size(); i++) if (VideoHistory.same(video, files.get(i).uri)) {
             if (i > 0) result.previous = files.get(i - 1);
             if (i + 1 < files.size()) result.next = files.get(i + 1);
             break;
         }
         return result;
+    }
+
+    static Uri[] adjacentInList(List<Uri> ordered, Uri current) {
+        if (ordered == null || ordered.isEmpty() || current == null) return null;
+        for (int i = 0; i < ordered.size(); i++) {
+            if (VideoHistory.same(current, ordered.get(i))) {
+                Uri prev = i > 0 ? ordered.get(i - 1) : null;
+                Uri next = i + 1 < ordered.size() ? ordered.get(i + 1) : null;
+                return new Uri[]{prev, next};
+            }
+        }
+        return null;
     }
 
     static Uri parentOf(Uri video) {
