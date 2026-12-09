@@ -35,6 +35,11 @@ final class ControlPulse extends View {
         float x = getWidth() * .5f, y = getHeight() * .5f;
         float radius = corner * (1f + .44f * amount);
         canvas.drawRoundRect(x - half, y - half, x + half, y + half, radius, radius, paint);
+        if (Palette.isLiquid(getContext())) {
+            float innerHalf = diameter * (.5f + .11f * amount);
+            paint.setAlpha(Math.round(110 * (1f - amount)));
+            canvas.drawRoundRect(x - innerHalf, y - innerHalf, x + innerHalf, y + innerHalf, radius, radius, paint);
+        }
         postInvalidateDelayed(55);
     }
 }

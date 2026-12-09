@@ -543,6 +543,11 @@ public class MainActivity extends BaseActivity {
         if (undoBar == null) {
             undoBar = findViewById(R.id.undo_bar);
             if (undoBar == null) return null;
+            if (Palette.isLiquid(this)) {
+                undoBar.setBackground(LiquidGlass.surface(this, LiquidGlass.Material.CLEAR, 22));
+                undoBar.setElevation(dp(8));
+                undoBar.setClipToOutline(true);
+            }
             // ⚠️ 1.12.7 修：点击只挂在「撤销」这两个字上，不挂整条。
             // 原来 setOnClickListener 挂在条上，找的 id 还是 <include> 的外壳，
             // 结果整条点了都没反应 —— 用户看到的就是「那个『撤销』一直挂在
@@ -565,9 +570,13 @@ public class MainActivity extends BaseActivity {
     private void positionUndoBar() {
         if (undoBar == null || !(undoBar.getLayoutParams() instanceof FrameLayout.LayoutParams)) return;
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) undoBar.getLayoutParams();
-        int below = Glass.navInsetPx(this);
-        if (lp.bottomMargin != below) {
+        boolean liquid = Palette.isLiquid(this);
+        int below = liquid ? Glass.navInsetPx(this) + dp(26) : Glass.navInsetPx(this);
+        int side = liquid ? dp(16) : 0;
+        if (lp.bottomMargin != below || lp.leftMargin != side || lp.rightMargin != side) {
             lp.bottomMargin = below;
+            lp.leftMargin = side;
+            lp.rightMargin = side;
             undoBar.setLayoutParams(lp);
         }
     }

@@ -201,4 +201,20 @@ class PresetUiContracts(unittest.TestCase):
         self.assertIn('catch (Throwable error)', workspace)
         self.assertIn('host.runOnUiThread(() -> {', workspace)
 
+    def test_liquid_glass_preset_preserves_legacy_and_guards_api33(self):
+        preset = self.read('UiPreset')
+        for name in ('STUDIO', 'FOREST', 'GROVE', 'MIST',
+                     'LIQUID_GLASS', 'LIQUID_ROSE', 'LIQUID_AURORA', 'LIQUID_LAVENDER', 'LIQUID_AMBER'):
+            self.assertIn(name + '(', preset)
+        shader = self.read('LiquidGlassShader')
+        self.assertNotIn('import android.graphics.RuntimeShader', shader)
+        self.assertNotIn('import android.graphics.RenderEffect', shader)
+        self.assertIn('Build.VERSION.SDK_INT < 33', shader)
+        self.assertIn('api-guard: 33', shader)
+        glass = self.read('LiquidGlass')
+        self.assertIn('boolean isAtRest()', glass)
+        self.assertIn('LiquidGlass.SurfaceDrawable', self.read('GlassPanel'))
+        self.assertIn('LiquidGlass.Material.LENS', self.read('WorkspaceNav'))
+        self.assertIn('palette.isLiquidGlass()', self.read('VideoActivity'))
+
 if __name__ == '__main__': unittest.main(verbosity=2)

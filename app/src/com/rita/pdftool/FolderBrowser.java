@@ -72,7 +72,7 @@ public class FolderBrowser extends FrameLayout {
         super(c);
         this.ctx = c;
         this.all = (items == null) ? new ArrayList<File>() : items;
-        setBackgroundColor(Palette.pageBg(ctx));
+        setBackgroundColor(Palette.canvasBg(ctx));
 
         LinearLayout col = new LinearLayout(c);
         col.setOrientation(LinearLayout.VERTICAL);
@@ -609,7 +609,7 @@ public class FolderBrowser extends FrameLayout {
         }
         view.setClipToPadding(false);
         view.setSelector(new android.graphics.drawable.ColorDrawable(0));
-        view.setBackgroundColor(Palette.pageBg(ctx));
+        view.setBackgroundColor(Palette.canvasBg(ctx));
         ThumbLoader.attachScrollPause(view);
         return view;
     }

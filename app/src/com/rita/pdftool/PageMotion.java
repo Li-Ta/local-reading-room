@@ -281,6 +281,10 @@ final class PageMotion {
             fill.set(0, 0, width, getHeight());
             paint.setColor(fillColor);
             canvas.drawRoundRect(fill, radius, radius, paint);
+            if (Palette.isLiquid(getContext()) && getHeight() >= 4) {
+                paint.setColor(0x55FFFFFF);
+                canvas.drawRoundRect(0f, 0f, width, getHeight() * .42f, radius, radius, paint);
+            }
             if (animate && shimmer) {
                 float sweep = (elapsed * .3f) % 1f;
                 sheen.draw(canvas, fill, radius, Math.max(0f, (sweep - .55f) / .4f), 140);

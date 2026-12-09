@@ -128,7 +128,7 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
         this.openLibrary = openLibrary;
         this.ctx = c;
         setOrientation(VERTICAL);
-        setBackgroundColor(Palette.pageBg(c));
+        setBackgroundColor(Palette.canvasBg(c));
         sortMode = Prefs.getNovelSort();
         mode = fixedMode;
         this.recentFilter = recentFilter;
@@ -219,7 +219,7 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
         // 分隔线 1dp（1.24.18）：两页都是卡片行了，跟 PDF 用同一条
         list.setDividerHeight(Ui.dp(c, 10));
         list.setClipToPadding(false);
-        list.setBackgroundColor(Palette.pageBg(c));
+        list.setBackgroundColor(Palette.canvasBg(c));
         list.setAdapter(adapter);
         ThumbLoader.attachScrollPause(list);
         body.addView(list, new FrameLayout.LayoutParams(
@@ -1055,7 +1055,8 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
      */
     private void bindRowBg(View row, boolean checked, boolean inSelection) {
         if (gridMode) {
-            row.setBackgroundColor(checked ? Palette.selRowBg(ctx) : Palette.rowBg(ctx));
+            if (Palette.isLiquid(ctx)) Ui.shelfCard(row, checked, 14);
+            else row.setBackgroundColor(checked ? Palette.selRowBg(ctx) : Palette.rowBg(ctx));
             row.setActivated(checked);
             row.setAlpha(1f);
             return;

@@ -51,6 +51,9 @@ public class GlassPanel extends LinearLayout {
     private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path clipPath = new Path();
     private final RectF rectF = new RectF();
+    private LiquidGlass.SurfaceDrawable liquidSurface;
+    private boolean liquidLastNight;
+    private int liquidLastCorner = Integer.MIN_VALUE;
 
     // ================== 构造 ==================
 
@@ -119,6 +122,7 @@ public class GlassPanel extends LinearLayout {
      */
     public void refresh() {
         if (!tintSet) fillColor = safeFill();
+        liquidSurface = null;
         invalidate();
     }
 
@@ -169,6 +173,25 @@ public class GlassPanel extends LinearLayout {
     protected void onDraw(Canvas canvas) {
         int w = getWidth(), h = getHeight();
         if (w <= 0 || h <= 0) return;
+
+        if (Palette.isLiquid(getContext())) {
+            boolean dark = isNight();
+            int rPx = Math.max(0, cornerPx);
+            if (liquidSurface == null || liquidLastNight != dark || liquidLastCorner != rPx) {
+                liquidLastNight = dark;
+                liquidLastCorner = rPx;
+                UiPreset preset = Palette.preset(getContext());
+                int card = preset.card(dark);
+                int surf = preset.surface(dark);
+                int top = LiquidGlass.withAlpha(dark ? LiquidGlass.lighten(card, 0.06f) : LiquidGlass.lighten(card, 0.5f), dark ? 0xE2 : 0xE6);
+                int bot = LiquidGlass.withAlpha(dark ? card : surf, dark ? 0xD2 : 0xD8);
+                liquidSurface = new LiquidGlass.SurfaceDrawable(rPx, Glass.dp(getContext(), 5.5f),
+                        top, bot, preset.primary(dark), dark, 1.05f);
+            }
+            liquidSurface.setBounds(0, 0, w, h);
+            liquidSurface.draw(canvas);
+            return;
+        }
 
         int save = canvas.save();
 

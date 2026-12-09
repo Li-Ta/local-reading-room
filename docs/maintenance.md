@@ -1,5 +1,11 @@
 # 项目维护与产物保留
 
+## 2026-12-09 · 本地阅览室 v1.24.68（180）
+
+- 当前安装包 `dist/本地阅览室-v1.24.68.apk` 为 53,773,053 字节（约 51.28 MiB / 53.77 MB），与 `app/build/final.apk` 的 SHA-256 均为 `79d9ffe2063653e5f7a38214d180112a543abcb7c22daeb58fabc090afe1859c`，签名证书沿用 CN=Rita（SHA-256 `c98759c2bb7a99c8eadbb3d664439c0157bc09c41e9da5fed4eddf69484d78af`）。`dist/SHA256.txt` 已按当前目录重新生成，旧版 `dist/本地阅览室-v1.24.67.apk` 已移除，仅保留 v1.24.68 正式包。
+- 在完整保留原有四套纸感预设（`studio` / `forest` / `grove` / `mist`）的基础上，新增五套「液态玻璃」搭配（冰川清透 `liquid_glass`、晨露桃金 `liquid_rose`、极光翡翠 `liquid_aurora`、暮光薰衣草 `liquid_lavender`、黑曜鎏金 `liquid_amber`）；新增原生 AGSL GPU 着色器与阻尼弹簧物理引擎（`LiquidGlassShader`、`LiquidGlass`），Android 13+ 启用纤薄水晶折光边与悬浮底栏背景折射，Android 7–12 自动降级为晶透 Canvas 绘制；同步完成全主壳极光透明承托、底栏切页去方框波纹以及阅读栏/播放器液态玻璃换装。
+- 完整构建通过 6 套桌面测试（含 9 套预设的 `UiPresetTest` WCAG >= 4.5 与偏好隔离校验）、23 项 UI 契约测试、9 项构建安全测试、10 项图标测试、39 项 Rust 测试、minSdk 24 源码（121 个 java）与字节码（309 个 class）双 API 守卫、Android lint（No issues found）、6 处版本口径核对及 `dist/SHA256.txt` 校验；同步清理本次构建中间缓存 2,303 个文件（1,610,571,893 字节，约 1,535.96 MiB / 1.50 GiB），复核 `app/build/final.apk`、`dist/本地阅览室-v1.24.68.apk`、`build/dependencies/` 与 `app/debug.keystore` 均完好。
+
 ## 2026-12-06 · 本地阅览室 v1.24.67（179）
 
 - 当前安装包 `dist/本地阅览室-v1.24.67.apk` 为 53,756,669 字节（约 51.27 MiB / 53.76 MB），与 `app/build/final.apk` 及 GitHub Release 公开下载附件 `local-reading-room-v1.24.67.apk` 的 SHA-256 均为 `f8faf9ffa7f47aed52d3911fc453d0a2c383854deb776a2a70856564903fd454`，签名证书沿用 CN=Rita（SHA-256 `c98759c2bb7a99c8eadbb3d664439c0157bc09c41e9da5fed4eddf69484d78af`）。`dist/SHA256.txt` 已按当前目录重新生成，旧版 `dist/本地阅览室-v1.24.66.apk` 已移除，仅保留 v1.24.67 正式包。

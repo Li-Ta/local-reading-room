@@ -24,7 +24,7 @@ public class ComicPager extends ComicBase {
     public ComicPager(Context c) {
         super(c);
         setOrientation(VERTICAL);
-        setBackgroundColor(Palette.pageBg(c));
+        setBackgroundColor(Palette.canvasBg(c));
 
         LibraryToolbar.addShelfTabs(this, TAB_LABEL, tabs, this::selectWorkspaceTab);
 

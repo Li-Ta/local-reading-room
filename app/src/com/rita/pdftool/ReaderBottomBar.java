@@ -98,16 +98,24 @@ final class ReaderBottomBar {
             if (key instanceof android.widget.ImageView) ((android.widget.ImageView) key).setImageTintList(
                     android.content.res.ColorStateList.valueOf(Palette.textMain(c)));
             boolean top = id == R.id.btn_back || id == R.id.btn_favorite || id == R.id.btn_menu;
+            boolean liquid = Palette.isLiquid(c);
             if (!top) {
-                key.setBackground(Ui.touch(c, android.graphics.Color.TRANSPARENT, Palette.press(c), 12));
+                key.setBackground(Ui.touch(c, android.graphics.Color.TRANSPARENT, Palette.press(c), liquid ? 16 : 12));
                 continue;
             }
             int radius = 24;
-            android.graphics.drawable.Drawable fill = Ui.outline(c, Palette.cardBg(c), Palette.divider(c), radius);
-            android.graphics.drawable.RippleDrawable ripple = new android.graphics.drawable.RippleDrawable(
-                    android.content.res.ColorStateList.valueOf(Palette.press(c)), fill,
-                    Ui.rect(android.graphics.Color.WHITE, Ui.dp(c, radius)));
-            key.setBackground(new android.graphics.drawable.InsetDrawable(ripple, Ui.dp(c, 3), Ui.dp(c, 3), Ui.dp(c, 3), Ui.dp(c, 3)));
+            if (liquid) {
+                android.graphics.drawable.Drawable glassKey = LiquidGlass.interactiveSurface(
+                        c, LiquidGlass.Material.CLEAR, radius, Palette.dark(c), 0);
+                key.setBackground(new android.graphics.drawable.InsetDrawable(glassKey, Ui.dp(c, 3), Ui.dp(c, 3), Ui.dp(c, 3), Ui.dp(c, 3)));
+                LiquidGlass.bindSpringPress(key);
+            } else {
+                android.graphics.drawable.Drawable fill = Ui.outline(c, Palette.cardBg(c), Palette.divider(c), radius);
+                android.graphics.drawable.RippleDrawable ripple = new android.graphics.drawable.RippleDrawable(
+                        android.content.res.ColorStateList.valueOf(Palette.press(c)), fill,
+                        Ui.rect(android.graphics.Color.WHITE, Ui.dp(c, radius)));
+                key.setBackground(new android.graphics.drawable.InsetDrawable(ripple, Ui.dp(c, 3), Ui.dp(c, 3), Ui.dp(c, 3), Ui.dp(c, 3)));
+            }
         }
     }
 

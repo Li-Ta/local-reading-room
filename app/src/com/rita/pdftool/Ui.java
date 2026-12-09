@@ -50,6 +50,11 @@ final class Ui {
 
     static void styleSlider(SeekBar slider, int fill, int track) {
         Context c = slider.getContext();
+        if (Palette.isLiquid(c)) {
+            boolean dark = Palette.dark(c) || (Color.alpha(track) < 160 && Color.red(track) < 200);
+            LiquidGlass.styleSlider(slider, fill, track, dark);
+            return;
+        }
         int height = dp(c, 5);
         LayerDrawable rail = new LayerDrawable(new Drawable[]{
                 rect(track, height / 2f),
@@ -69,12 +74,28 @@ final class Ui {
 
     static void card(View view, float radius) {
         Context c = view.getContext();
+        if (Palette.isLiquid(c)) {
+            float r = Math.max(radius, 18f);
+            view.setBackground(LiquidGlass.surface(c, LiquidGlass.Material.FROSTED, r));
+            view.setElevation(dp(c, 1.5f));
+            view.setClipToOutline(true);
+            return;
+        }
         view.setBackground(outline(c, Palette.cardBg(c), Palette.divider(c), radius));
         view.setClipToOutline(true);
     }
 
     static void shelfCard(View view, boolean selected, float radius) {
         Context c = view.getContext();
+        if (Palette.isLiquid(c)) {
+            float r = Math.max(radius, 18f);
+            view.setBackground(LiquidGlass.surface(c,
+                    selected ? LiquidGlass.Material.LENS : LiquidGlass.Material.FROSTED, r));
+            view.setForeground(touch(c, Color.TRANSPARENT, Palette.press(c), r));
+            view.setElevation(dp(c, selected ? 2.5f : 1.5f));
+            view.setClipToOutline(true);
+            return;
+        }
         view.setBackground(outline(c, selected ? Palette.selRowBg(c) : Palette.cardBg(c), Palette.divider(c), radius));
         view.setForeground(touch(c, Color.TRANSPARENT, Palette.press(c), radius));
         view.setClipToOutline(true);
@@ -114,8 +135,14 @@ final class Ui {
         button.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         button.setContentDescription(label);
         button.setFocusable(true);
-        button.setBackground(outline(c, Palette.cardBg(c), Palette.divider(c), 24));
-        button.setForeground(touch(c, Color.TRANSPARENT, Palette.press(c), 24));
+        if (Palette.isLiquid(c)) {
+            button.setBackground(LiquidGlass.interactiveSurface(c, LiquidGlass.Material.CLEAR, 24, Palette.dark(c), 0));
+            button.setElevation(dp(c, 3));
+            LiquidGlass.bindSpringPress(button);
+        } else {
+            button.setBackground(outline(c, Palette.cardBg(c), Palette.divider(c), 24));
+            button.setForeground(touch(c, Color.TRANSPARENT, Palette.press(c), 24));
+        }
         PageMotion.click(button, v -> {
             PageMotion.rotate(button);
             action.run();
@@ -146,8 +173,16 @@ final class Ui {
         t.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         t.setTextColor(selected ? Palette.accent(c) : Palette.textSub(c));
         t.setSelected(selected);
-        t.setBackground(touch(c, selected ? Palette.cardBg(c) : Color.TRANSPARENT, Palette.press(c), 9));
-        t.setElevation(selected ? dp(c, 1) : 0);
+        if (Palette.isLiquid(c)) {
+            t.setBackground(selected
+                    ? LiquidGlass.interactiveSurface(c, LiquidGlass.Material.LENS, 14, Palette.dark(c), 0)
+                    : touch(c, Color.TRANSPARENT, Palette.press(c), 14));
+            t.setElevation(selected ? dp(c, 2.5f) : 0);
+            LiquidGlass.bindSpringPress(t);
+        } else {
+            t.setBackground(touch(c, selected ? Palette.cardBg(c) : Color.TRANSPARENT, Palette.press(c), 9));
+            t.setElevation(selected ? dp(c, 1) : 0);
+        }
     }
 
     /**
@@ -164,7 +199,9 @@ final class Ui {
         b.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         b.setGravity(Gravity.CENTER);
         b.setIncludeFontPadding(false);
-        b.setBackground(rect(Palette.badgeBg(c), dp(c, 8)));
+        b.setBackground(Palette.isLiquid(c)
+                ? LiquidGlass.surface(c, LiquidGlass.Material.TINTED, 9, Palette.dark(c), Palette.badgeBg(c))
+                : rect(Palette.badgeBg(c), dp(c, 8)));
         b.setPadding(dp(c, 5), dp(c, 2), dp(c, 5), dp(c, 2));
         b.setVisibility(android.view.View.GONE);
         return b;
@@ -189,6 +226,7 @@ final class Ui {
 
     /** 系统 Switch 只换轨道与拇指配色，保留原生触摸、动画和无障碍语义。 */
     static Switch toggle(Context c, boolean checked, CompoundButton.OnCheckedChangeListener cb) {
+        if (Palette.isLiquid(c)) return LiquidGlass.toggle(c, checked, cb);
         Switch s = new Switch(c);
         StateListDrawable track = new StateListDrawable();
         GradientDrawable on = rect(Palette.primary(c), dp(c, 15));

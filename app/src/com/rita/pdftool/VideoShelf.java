@@ -79,7 +79,7 @@ final class VideoShelf extends LinearLayout {
         settings = new VideoPrefs(host);
         recent = new VideoHistorySnapshot(history.entries());
         setOrientation(VERTICAL);
-        setBackgroundColor(Palette.pageBg(host));
+        setBackgroundColor(Palette.canvasBg(host));
         setFocusableInTouchMode(true);
 
         LibraryToolbar.addShelfTabs(this, LABELS, tabs, this::selectTab);
@@ -236,7 +236,7 @@ final class VideoShelf extends LinearLayout {
             super(host);
             this.index = index;
             setOrientation(VERTICAL);
-            setBackgroundColor(Palette.pageBg(host));
+            setBackgroundColor(Palette.canvasBg(host));
             if (index == LIBRARY) {
                 count = Ui.text(host, "视频库", 14, Palette.textSub(host));
                 sort = Ui.text(host, "", 14, Palette.primary(host));

@@ -80,6 +80,10 @@ public final class Anim {
      */
     public static void bindPress(View v) {
         if (v == null) return;
+        if (Palette.isLiquid(v.getContext())) {
+            LiquidGlass.bindSpringPress(v);
+            return;
+        }
         v.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View view, MotionEvent e) {

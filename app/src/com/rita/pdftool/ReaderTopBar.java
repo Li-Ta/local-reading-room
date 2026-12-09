@@ -49,9 +49,11 @@ final class ReaderTopBar {
     static void applySurface(View bar) {
         if (bar instanceof GlassPanel) {
             GlassPanel panel = (GlassPanel) bar;
+            boolean liquid = Palette.isLiquid(bar.getContext());
             panel.setTint(bar.getId() == R.id.top_bar
                     ? Palette.pageBg(bar.getContext()) : Palette.cardBg(bar.getContext()));
-            panel.setCornerRadiusDp(-1);
+            panel.setCornerRadiusDp(liquid && bar.getId() != R.id.top_bar ? 22f : -1f);
+            if (liquid) panel.setElevation(Ui.dp(bar.getContext(), 8));
         }
     }
 

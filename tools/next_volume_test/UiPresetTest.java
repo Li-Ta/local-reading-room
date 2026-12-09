@@ -15,8 +15,25 @@ public final class UiPresetTest {
     }
     private static double contrast(int a,int b) { double x=luminance(a),y=luminance(b); return (Math.max(x,y)+.05)/(Math.min(x,y)+.05); }
     public static void main(String[] args) throws Exception {
-        check(UiPreset.values().length==4,"four presets");
+        check(UiPreset.values().length==9,"nine presets: 4 paper + 5 liquid glass");
         check(UiPreset.fromId(null)==UiPreset.GROVE&&UiPreset.fromId("unknown")==UiPreset.GROVE,"safe default");
+        int liquidCount = 0;
+        for (UiPreset p : UiPreset.values()) if (p.isLiquidGlass()) liquidCount++;
+        check(liquidCount==5,"five liquid glass variants registered");
+        check(UiPreset.fromId("liquid_glass")==UiPreset.LIQUID_GLASS
+                &&UiPreset.fromId("liquid_rose")==UiPreset.LIQUID_ROSE
+                &&UiPreset.fromId("liquid_aurora")==UiPreset.LIQUID_AURORA
+                &&UiPreset.fromId("liquid_lavender")==UiPreset.LIQUID_LAVENDER
+                &&UiPreset.fromId("liquid_amber")==UiPreset.LIQUID_AMBER,"all liquid glass ids resolve");
+        check(!UiPreset.GROVE.isLiquidGlass()&&!UiPreset.STUDIO.isLiquidGlass()
+                &&!UiPreset.FOREST.isLiquidGlass()&&!UiPreset.MIST.isLiquidGlass(),"legacy presets untouched");
+        Set<Integer> liquidDarkBgs = new HashSet<>();
+        for (UiPreset p : UiPreset.values()) {
+            if (p.isLiquidGlass()) {
+                check(p.background(true)!=UiPreset.GROVE.background(true),"dedicated dark palette "+p);
+                check(liquidDarkBgs.add(p.background(true)),"distinct liquid dark palette "+p);
+            }
+        }
         check(UiPreset.GROVE.background(false)==0xfff2efe3 && UiPreset.GROVE.card(false)==0xfffbf9ef,
                 "default palette matches the design reference");
         Set<Integer> backgrounds=new HashSet<>();

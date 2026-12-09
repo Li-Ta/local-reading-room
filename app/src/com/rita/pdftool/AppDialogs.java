@@ -17,9 +17,19 @@ final class AppDialogs {
     // https://developer.android.com/reference/android/app/AlertDialog.Builder#Builder(android.content.Context,%20int)
     static AlertDialog.Builder builder(Context context) {
         UiPreset preset = Palette.preset(context);
-        int theme = Palette.dark(context) ? R.style.AppDialog_Dark
-                : preset == UiPreset.STUDIO ? R.style.AppDialog_Studio
-                : preset == UiPreset.MIST ? R.style.AppDialog_Mist : R.style.AppDialog;
+        boolean dark = Palette.dark(context);
+        int theme;
+        if (preset.isLiquidGlass()) {
+            theme = dark ? R.style.AppDialog_LiquidGlass_Dark : R.style.AppDialog_LiquidGlass;
+        } else if (dark) {
+            theme = R.style.AppDialog_Dark;
+        } else if (preset == UiPreset.STUDIO) {
+            theme = R.style.AppDialog_Studio;
+        } else if (preset == UiPreset.MIST) {
+            theme = R.style.AppDialog_Mist;
+        } else {
+            theme = R.style.AppDialog;
+        }
         return new AlertDialog.Builder(context, theme) {
             @Override public AlertDialog show() {
                 AlertDialog dialog = super.show();
@@ -31,12 +41,20 @@ final class AppDialogs {
 
     private static void style(AlertDialog dialog) {
         Context c = dialog.getContext();
+        boolean liquid = Palette.isLiquid(c);
         Window window = dialog.getWindow();
         if (window != null) {
             // https://developer.android.com/reference/android/view/Window#setBackgroundDrawable(android.graphics.drawable.Drawable)
-            window.setBackgroundDrawable(new InsetDrawable(
-                    Ui.outline(c, Palette.pageBg(c), Palette.divider(c), Palette.radius(c)),
-                    Ui.dp(c, 20), Ui.dp(c, 6), Ui.dp(c, 20), Ui.dp(c, 6)));
+            if (liquid) {
+                window.setBackgroundDrawable(new InsetDrawable(
+                        LiquidGlass.surface(c, LiquidGlass.Material.CLEAR, 26),
+                        Ui.dp(c, 16), Ui.dp(c, 6), Ui.dp(c, 16), Ui.dp(c, 6)));
+                LiquidGlassShader.applyDialogBackdropBlur(window, Ui.dp(c, 20));
+            } else {
+                window.setBackgroundDrawable(new InsetDrawable(
+                        Ui.outline(c, Palette.pageBg(c), Palette.divider(c), Palette.radius(c)),
+                        Ui.dp(c, 20), Ui.dp(c, 6), Ui.dp(c, 20), Ui.dp(c, 6)));
+            }
         }
         TextView message = dialog.findViewById(android.R.id.message);
         if (message != null) {
@@ -66,7 +84,16 @@ final class AppDialogs {
         button.setMinHeight(Ui.dp(c, 48));
         button.setMinimumHeight(Ui.dp(c, 48));
         button.setPadding(Ui.dp(c, 14), Ui.dp(c, 8), Ui.dp(c, 14), Ui.dp(c, 8));
-        button.setBackground(new InsetDrawable(Ui.touch(c, fill, Palette.press(c), 12),
-                Ui.dp(c, 3), Ui.dp(c, 2), Ui.dp(c, 3), Ui.dp(c, 2)));
+        if (Palette.isLiquid(c)) {
+            LiquidGlass.Material mat = (primary || destructive)
+                    ? LiquidGlass.Material.TINTED : LiquidGlass.Material.FROSTED;
+            button.setBackground(new InsetDrawable(
+                    LiquidGlass.interactiveSurface(c, mat, 16, Palette.dark(c), (primary || destructive) ? fill : 0),
+                    Ui.dp(c, 3), Ui.dp(c, 2), Ui.dp(c, 3), Ui.dp(c, 2)));
+            LiquidGlass.bindSpringPress(button);
+        } else {
+            button.setBackground(new InsetDrawable(Ui.touch(c, fill, Palette.press(c), 12),
+                    Ui.dp(c, 3), Ui.dp(c, 2), Ui.dp(c, 3), Ui.dp(c, 2)));
+        }
     }
 }

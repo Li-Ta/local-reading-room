@@ -145,7 +145,10 @@ final class NovelStylePanel {
             if (!loading && commit()) dismiss();
         });
         complete.setTextColor(Palette.onPrimary(c));
-        complete.setBackground(Ui.touch(c, Palette.primary(c), Palette.press(c), 20));
+        complete.setBackground(Palette.isLiquid(c)
+                ? LiquidGlass.interactiveSurface(c, LiquidGlass.Material.TINTED, 20, Palette.dark(c), 0)
+                : Ui.touch(c, Palette.primary(c), Palette.press(c), 20));
+        if (Palette.isLiquid(c)) LiquidGlass.bindSpringPress(complete);
 
         ScrollView scroll = new ScrollView(c) {
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
@@ -278,7 +281,12 @@ final class NovelStylePanel {
         pill.setMinHeight(Ui.dp(c, 44));
         pill.setMaxLines(2);
         pill.setPaddingRelative(Ui.dp(c, 4), Ui.dp(c, 3), Ui.dp(c, 4), Ui.dp(c, 3));
-        pill.setBackground(Ui.touch(c, Palette.chip(c), Palette.press(c), 20));
+        if (Palette.isLiquid(c)) {
+            pill.setBackground(LiquidGlass.interactiveSurface(c, LiquidGlass.Material.FROSTED, 20, Palette.dark(c), 0));
+            LiquidGlass.bindSpringPress(pill);
+        } else {
+            pill.setBackground(Ui.touch(c, Palette.chip(c), Palette.press(c), 20));
+        }
         pill.setFocusable(true);
         PageMotion.click(pill, v -> action.run());
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
@@ -300,7 +308,12 @@ final class NovelStylePanel {
         button.setMinHeight(Ui.dp(context, 48));
         button.setGravity(android.view.Gravity.CENTER_VERTICAL);
         button.setPaddingRelative(Ui.dp(context, 12), Ui.dp(context, 4), Ui.dp(context, 12), Ui.dp(context, 4));
-        button.setBackground(Ui.touch(context, Palette.tint(context), Palette.press(context), 10));
+        if (Palette.isLiquid(context)) {
+            button.setBackground(LiquidGlass.interactiveSurface(context, LiquidGlass.Material.FROSTED, 14, Palette.dark(context), 0));
+            LiquidGlass.bindSpringPress(button);
+        } else {
+            button.setBackground(Ui.touch(context, Palette.tint(context), Palette.press(context), 10));
+        }
         button.setFocusable(true);
         PageMotion.click(button, v -> action.run());
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);

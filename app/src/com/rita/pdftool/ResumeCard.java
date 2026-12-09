@@ -42,7 +42,13 @@ final class ResumeCard extends LinearLayout {
         setOrientation(HORIZONTAL);
         setGravity(Gravity.CENTER_VERTICAL);
         setPaddingRelative(Ui.dp(c, 7), 0, Ui.dp(c, 8), 0);
-        setBackground(Ui.touch(c, Palette.cardBg(c), Palette.press(c), 10));
+        if (Palette.isLiquid(c)) {
+            setBackground(LiquidGlass.interactiveSurface(c, LiquidGlass.Material.FROSTED, 14, Palette.dark(c), 0));
+            setElevation(Ui.dp(c, 2));
+            LiquidGlass.bindSpringPress(this);
+        } else {
+            setBackground(Ui.touch(c, Palette.cardBg(c), Palette.press(c), 10));
+        }
         setVisibility(GONE);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
         setOnClickListener(v -> { if (book != null) this.open.accept(book); });

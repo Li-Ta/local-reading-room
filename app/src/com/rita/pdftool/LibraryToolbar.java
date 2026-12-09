@@ -39,8 +39,11 @@ final class LibraryToolbar extends LinearLayout {
     static void addShelfTabs(LinearLayout parent, String[] titles, TextView[] targets, IntConsumer select) {
         Context c = parent.getContext();
         LinearLayout tabs = new LinearLayout(c);
-        tabs.setBackground(Ui.rect(Palette.surface(c), Ui.dp(c, 12)));
-        int padding = Ui.dp(c, 3);
+        boolean liquid = Palette.isLiquid(c);
+        tabs.setBackground(liquid
+                ? LiquidGlass.surface(c, LiquidGlass.Material.FROSTED, 18)
+                : Ui.rect(Palette.surface(c), Ui.dp(c, 12)));
+        int padding = Ui.dp(c, liquid ? 4 : 3);
         tabs.setPadding(padding, padding, padding, padding);
         for (int i = 0; i < titles.length; i++) {
             int index = i;
@@ -83,8 +86,12 @@ final class LibraryToolbar extends LinearLayout {
 
         LinearLayout search = new LinearLayout(c);
         search.setGravity(Gravity.CENTER_VERTICAL);
-        search.setBackground(Ui.outline(c, Palette.cardBg(c), Palette.divider(c), 12));
-        search.setPadding(Ui.dp(c, 7), 0, 0, 0);
+        boolean liquid = Palette.isLiquid(c);
+        search.setBackground(liquid
+                ? LiquidGlass.surface(c, LiquidGlass.Material.CLEAR, 22)
+                : Ui.outline(c, Palette.cardBg(c), Palette.divider(c), 12));
+        if (liquid) search.setElevation(Ui.dp(c, 2.5f));
+        search.setPadding(Ui.dp(c, liquid ? 10 : 7), 0, liquid ? Ui.dp(c, 4) : 0, 0);
         // 计数与操作键按需要测宽，搜索框占剩余宽度。
         // https://developer.android.com/develop/ui/views/layout/linear#layout-weight
         LayoutParams searchParams = new LayoutParams(0, Ui.dp(c, 44), 1f);
@@ -114,16 +121,36 @@ final class LibraryToolbar extends LinearLayout {
         TextView clear = Ui.text(c, "×", 18, Palette.textSub(c));
         clear.setGravity(Gravity.CENTER);
         clear.setContentDescription("清空搜索");
-        clear.setBackground(Ui.touch(c, Color.TRANSPARENT, Palette.press(c), 12));
+        clear.setBackground(liquid
+                ? LiquidGlass.interactiveSurface(c, LiquidGlass.Material.LENS, 15, Palette.dark(c), 0)
+                : Ui.touch(c, Color.TRANSPARENT, Palette.press(c), 12));
         clear.setVisibility(GONE);
         clear.setOnClickListener(v -> clearSearch());
-        search.addView(clear, new LayoutParams(Ui.dp(c, 29), LayoutParams.MATCH_PARENT));
+        LayoutParams clearLp = new LayoutParams(Ui.dp(c, liquid ? 30 : 29), liquid ? Ui.dp(c, 30) : LayoutParams.MATCH_PARENT);
+        search.addView(clear, clearLp);
         // https://developer.android.com/reference/android/widget/TextView#addTextChangedListener(android.text.TextWatcher)
         input.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
             @Override public void afterTextChanged(Editable s) {
-                clear.setVisibility(s.length() == 0 ? GONE : VISIBLE);
+                boolean show = s.length() > 0;
+                if (liquid && PageMotion.animatorsEnabled(c)) {
+                    if (show && clear.getVisibility() != VISIBLE) {
+                        clear.setVisibility(VISIBLE);
+                        clear.setScaleX(0.3f);
+                        clear.setScaleY(0.3f);
+                        clear.setAlpha(0f);
+                        clear.animate().scaleX(1f).scaleY(1f).alpha(1f)
+                                .setDuration(240).setInterpolator(Glass.spring()).start();
+                    } else if (!show && clear.getVisibility() == VISIBLE) {
+                        clear.animate().scaleX(0.3f).scaleY(0.3f).alpha(0f)
+                                .setDuration(140).withEndAction(() -> {
+                                    if (input.length() == 0) clear.setVisibility(GONE);
+                                }).start();
+                    }
+                } else {
+                    clear.setVisibility(show ? VISIBLE : GONE);
+                }
                 // 合并连打的字；清空和搜索键立即生效。
                 // https://developer.android.com/reference/android/os/Handler#postDelayed(java.lang.Runnable,long)
                 handler.removeCallbacks(publish);
@@ -153,7 +180,10 @@ final class LibraryToolbar extends LinearLayout {
         Context c = getContext();
         statusChanged = changed;
         LinearLayout bar = new LinearLayout(c);
-        bar.setBackground(Ui.rect(Palette.surface(c), Ui.dp(c, 10)));
+        boolean liquid = Palette.isLiquid(c);
+        bar.setBackground(liquid
+                ? LiquidGlass.surface(c, LiquidGlass.Material.FROSTED, 16)
+                : Ui.rect(Palette.surface(c), Ui.dp(c, 10)));
         int pad = Ui.dp(c, 3);
         bar.setPadding(pad, pad, pad, pad);
         statusChips = new TextView[STATUS_LABELS.length];

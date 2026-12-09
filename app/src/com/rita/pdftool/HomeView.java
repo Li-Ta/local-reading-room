@@ -305,7 +305,7 @@ public class HomeView extends LinearLayout {
 
             LinearLayout col = new LinearLayout(c);
             col.setOrientation(VERTICAL);
-            col.setBackgroundColor(Palette.pageBg(ctx));
+            col.setBackgroundColor(Palette.canvasBg(ctx));
             addView(col, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
             if (mode == MODE_RECENT) {
@@ -344,7 +344,7 @@ public class HomeView extends LinearLayout {
             // 1.24.18：行变成圆角卡片后，分隔线跟「全部」页对齐到 1dp
             list.setDividerHeight(dp(10));
             list.setClipToPadding(false);
-            list.setBackgroundColor(Palette.pageBg(ctx));
+            list.setBackgroundColor(Palette.canvasBg(ctx));
             // ⚠️ 1.14.12（E5）：快速滑动时**暂停投递缩略图任务**。
             //
             // 原来 getView 里无条件 ThumbLoader.load(...)，而 3 线程池没有取消机制
@@ -1037,7 +1037,7 @@ public class HomeView extends LinearLayout {
                 gridView.setPadding(dp(16), dp(12), dp(16), dp(12) + Glass.navInsetPx(ctx));
                 gridView.setClipToPadding(false);
                 gridView.setStretchMode(android.widget.GridView.STRETCH_COLUMN_WIDTH);
-                gridView.setBackgroundColor(Palette.pageBg(ctx));
+                gridView.setBackgroundColor(Palette.canvasBg(ctx));
                 gridView.setVerticalScrollBarEnabled(false);
                 gridView.setSelector(new android.graphics.drawable.ColorDrawable(0));
 
@@ -1684,7 +1684,8 @@ public class HomeView extends LinearLayout {
                     cell.setOrientation(LinearLayout.VERTICAL);
                     cell.setGravity(Gravity.CENTER_HORIZONTAL);
                     cell.setPadding(dp(6), dp(6), dp(6), dp(8));
-                    cell.setBackground(Ui.touch(ctx, Palette.cardBg(ctx), Palette.press(ctx), 12));
+                    if (Palette.isLiquid(ctx)) Ui.shelfCard(cell, false, 14);
+                else cell.setBackground(Ui.touch(ctx, Palette.cardBg(ctx), Palette.press(ctx), 12));
 
                     // 封面容器：封面 + 左上角「新」角标（1.22.0）
                     android.widget.FrameLayout coverBox = new android.widget.FrameLayout(ctx);
@@ -1756,7 +1757,8 @@ public class HomeView extends LinearLayout {
 
                 // 多选态：描边 + 勾
                 boolean on = selecting && selected.contains(it.path);
-                cell.setBackground(Ui.touch(ctx, on ? Palette.selRowBg(ctx) : Palette.cardBg(ctx),
+                if (Palette.isLiquid(ctx)) Ui.shelfCard(cell, on, 14);
+                else cell.setBackground(Ui.touch(ctx, on ? Palette.selRowBg(ctx) : Palette.cardBg(ctx),
                         Palette.press(ctx), 12));
 
                 final String path = it.path;

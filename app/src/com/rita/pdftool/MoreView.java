@@ -56,13 +56,13 @@ public class MoreView extends LinearLayout {
         super(c);
         ctx = c;
         setOrientation(VERTICAL);
-        setBackgroundColor(Palette.pageBg(c));
+        setBackgroundColor(Palette.canvasBg(c));
 
         LinearLayout header = new LinearLayout(c);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPaddingRelative(dp(20), dp(10), dp(18), dp(8));
         header.setMinimumHeight(dp(64));
-        header.setBackgroundColor(Palette.pageBg(c));
+        header.setBackgroundColor(Palette.canvasBg(c));
         back = Ui.iconButton(c, R.drawable.ic_back, "返回设置列表", this::onBack);
         LayoutParams bp = new LayoutParams(dp(48), dp(48));
         bp.setMarginEnd(dp(12));
@@ -463,7 +463,12 @@ public class MoreView extends LinearLayout {
         button.setTypeface(Typeface.DEFAULT_BOLD);
         button.setPaddingRelative(dp(10), dp(8), dp(10), dp(8));
         button.setMinimumHeight(dp(46));
-        button.setBackground(Ui.touch(ctx, Palette.chip(ctx), Palette.press(ctx), 22));
+        if (Palette.isLiquid(ctx)) {
+            button.setBackground(LiquidGlass.interactiveSurface(ctx, LiquidGlass.Material.FROSTED, 22, Palette.dark(ctx), 0));
+            LiquidGlass.bindSpringPress(button);
+        } else {
+            button.setBackground(Ui.touch(ctx, Palette.chip(ctx), Palette.press(ctx), 22));
+        }
         button.setFocusable(true);
         PageMotion.click(button, v -> action.run());
         return button;
@@ -560,10 +565,13 @@ public class MoreView extends LinearLayout {
 
     private View divider() {
         View v = new View(ctx);
-        v.setBackgroundColor(Palette.divider(ctx));
+        v.setBackgroundColor(Palette.isLiquid(ctx)
+                ? (Palette.dark(ctx) ? 0x1EFFFFFF : 0x16000000)
+                : Palette.divider(ctx));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(0.6f));
         lp.leftMargin = dp(16);
+        lp.rightMargin = Palette.isLiquid(ctx) ? dp(16) : 0;
         v.setLayoutParams(lp);
         return v;
     }
@@ -587,7 +595,9 @@ public class MoreView extends LinearLayout {
         }
         TextView t = Ui.text(ctx, title, 14f, Palette.textMain(ctx));
         ImageView icon = Ui.icon(ctx, iconId, Palette.accent(ctx), 19, 36);
-        icon.setBackground(Ui.rect(Palette.surface(ctx), dp(11)));
+        icon.setBackground(Palette.isLiquid(ctx)
+                ? Ui.rect(LiquidGlass.withAlpha(Palette.primary(ctx), Palette.dark(ctx) ? 0x26 : 0x18), dp(11))
+                : Ui.rect(Palette.surface(ctx), dp(11)));
         LayoutParams iconLayout = new LayoutParams(dp(36), dp(36));
         iconLayout.setMarginEnd(dp(12));
         row.addView(icon, iconLayout);

@@ -1158,8 +1158,15 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         holder.addView(content, inset);
         content.setPadding(dp(5), dp(compact ? 0 : 3), dp(5), dp(compact ? 0 : 3));
         UiPreset palette = Palette.preset(this);
-        content.setBackground(compact ? Ui.outline(this, Glass.withAlpha(palette.card(true), 222), 0x604b5848, 18)
-                : Ui.outline(this, Palette.cardBg(this), Palette.divider(this), 18));
+        if (palette.isLiquidGlass()) {
+            boolean darkSurface = compact || Palette.dark(this);
+            content.setBackground(LiquidGlass.surface(this, LiquidGlass.Material.CLEAR, 24, darkSurface, 0));
+            content.setElevation(dp(8));
+            content.setClipToOutline(true);
+        } else {
+            content.setBackground(compact ? Ui.outline(this, Glass.withAlpha(palette.card(true), 222), 0x604b5848, 18)
+                    : Ui.outline(this, Palette.cardBg(this), Palette.divider(this), 18));
+        }
         content.setClickable(true); // Empty areas of the toolbar are not taps on the picture.
         if (horizontalSafeArea) holder.setOnApplyWindowInsetsListener((v, insets) -> {
             v.setPadding(insets.getSystemWindowInsetLeft(), 0, insets.getSystemWindowInsetRight(), 0);
@@ -1173,9 +1180,15 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         playPulse = new ControlPulse(this, palette.primary(dark), 38, 19, 3200);
         slot.addView(playPulse, new FrameLayout.LayoutParams(-1, -1));
         slot.addView(play, new FrameLayout.LayoutParams(-1, -1));
-        play.setBackground(new android.graphics.drawable.InsetDrawable(
-                Ui.touch(this, palette.primary(dark), compact ? 0x30FFFFFF : Palette.press(this), 24),
-                dp(8), dp(4), dp(8), dp(4)));
+        if (palette.isLiquidGlass()) {
+            play.setBackground(new android.graphics.drawable.InsetDrawable(
+                    LiquidGlass.interactiveSurface(this, LiquidGlass.Material.TINTED, 24, dark, palette.primary(dark)),
+                    dp(8), dp(4), dp(8), dp(4)));
+        } else {
+            play.setBackground(new android.graphics.drawable.InsetDrawable(
+                    Ui.touch(this, palette.primary(dark), compact ? 0x30FFFFFF : Palette.press(this), 24),
+                    dp(8), dp(4), dp(8), dp(4)));
+        }
         play.setPadding(0, 0, 0, 0);
         return slot;
     }
@@ -1202,10 +1215,16 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         button.setSingleLine(true);
         button.setEllipsize(TextUtils.TruncateAt.END);
         button.setContentDescription(description);
-        android.graphics.drawable.GradientDrawable background = Ui.outline(this,
-                primary ? palette.primary(dark) : palette.surface(dark), palette.divider(dark), 12);
-        button.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(compact ? 0x30FFFFFF : Palette.press(this)),
-                background, Ui.rect(Color.WHITE, dp(Palette.controlRadius(this)))));
+        if (palette.isLiquidGlass()) {
+            button.setBackground(LiquidGlass.interactiveSurface(this,
+                    primary ? LiquidGlass.Material.TINTED : LiquidGlass.Material.FROSTED,
+                    16, dark, primary ? palette.primary(dark) : 0));
+        } else {
+            android.graphics.drawable.GradientDrawable background = Ui.outline(this,
+                    primary ? palette.primary(dark) : palette.surface(dark), palette.divider(dark), 12);
+            button.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(compact ? 0x30FFFFFF : Palette.press(this)),
+                    background, Ui.rect(Color.WHITE, dp(Palette.controlRadius(this)))));
+        }
         button.setOnClickListener(v -> {
             if (v != favorite) PageMotion.tap(v, Palette.preset(this).primary(compact || Palette.dark(this)));
             action.run();

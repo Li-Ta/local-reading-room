@@ -2,7 +2,7 @@
 
 > 面向「要改这个项目的人」（包括三个月后的自己）。
 > 项目历史与逐版变更见 [`../CHANGELOG.md`](../CHANGELOG.md)。
-> 本文以 v1.24.67 源码为基准，较早的实现按版本注明。
+> 本文以 v1.24.68 源码为基准，较早的实现按版本注明。
 
 ---
 
@@ -28,6 +28,12 @@ app/src/com/rita/pdftool/          Java 扁平包
 两条路并存不是冗余，而是「自研内核还不支持全部畸形 PDF」的现实兜底。
 
 `ComicEngine` 也挂在同一个抽象层下，漫画可复用 PDF 的阅读器和封面渲染链路。`ThumbLoader` 另有 EPUB 封面分支：直接读取书内封面，不经过 `PdfEngine`。
+
+### v1.24.68 · 液态玻璃原生光学引擎与五套外观搭配
+
+- **外观预设扩展（`UiPreset` / `Palette` / `PresetPanel`）**：在完整保留原有四套纸感预设（`studio` / `forest` / `grove` / `mist`）的前提下，新增 5 套液态玻璃搭配（`liquid_glass`、`liquid_rose`、`liquid_aurora`、`liquid_lavender`、`liquid_amber`），每套自带独立浅色、深色曜石调色板及三色极光参数，全部纳入 `UiPresetTest` WCAG AA（>= 4.5）对比度与偏好隔离单测。
+- **双层渲染与物理弹簧内核（`LiquidGlassShader` / `LiquidGlass`）**：Android 13+ 通过 AGSL `RuntimeShader` + `RenderEffect` 渲染纤薄水晶折射边、触摸焦散与悬浮底栏背景折射，API 31+ 启用弹窗背景虚化，Android 7–12 自动降级为晶透 Canvas 绘制，全部高 API 调用由源码与字节码双 API 守卫校验；内置半隐式欧拉二阶阻尼谐振弹簧（`LiquidGlass.Spring`），静止自动注销 `Choreographer` 回调。
+- **全控件适配与透明承托**：主工作区以 `RoomAmbience.backdrop` 提供全屏无接缝极光画布，分类书架与设置页在液态模式下通过 `Palette.canvasBg` 透明承托，悬浮胶囊底栏与 `WorkspaceNav` 滑动放大镜透镜、通用控件（`Ui`、`LibraryToolbar`、`RecentShelfChrome`、`AppDialogs`）、阅读工具栏（`GlassPanel`、`ReaderTopBar`、`ReaderBottomBar`、`NovelStylePanel`）及视频播放器控制栏（`VideoActivity`、`ControlPulse`）全量切换，正文与视频画面保持纯净。
 
 ### v1.24.59 – v1.24.67 · 排序衔接、首页隐藏、倍速快寻与连播稳定
 

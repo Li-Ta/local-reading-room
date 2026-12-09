@@ -30,7 +30,7 @@ final class RecentShelfChrome extends LinearLayout {
     RecentShelfChrome(Context c, IntConsumer select, String inProgress, String finished) {
         super(c);
         setOrientation(VERTICAL);
-        setBackgroundColor(Palette.pageBg(c));
+        setBackgroundColor(Palette.canvasBg(c));
         header = new FrameLayout(c);
         addView(header, new LayoutParams(LayoutParams.MATCH_PARENT, Ui.dp(c, HEADER_DP)));
         filter = new FilterBar(c, select, inProgress, finished);
@@ -67,11 +67,17 @@ final class RecentShelfChrome extends LinearLayout {
         private final Paint pill = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final TextView[] labels = new TextView[ShelfSwipeOrder.RECENT_ALL + 1];
         private final float radius;
+        private final boolean liquid;
+        private final LiquidGlass.SurfaceDrawable trackGlass;
+        private final LiquidGlass.SurfaceDrawable activeGlass;
         private float position;
 
         FilterBar(Context c, IntConsumer select, String inProgress, String finished) {
             super(c);
             titles = new String[]{inProgress, finished, "全部记录"};
+            liquid = Palette.isLiquid(c);
+            trackGlass = liquid ? LiquidGlass.surface(c, LiquidGlass.Material.FROSTED, 20) : null;
+            activeGlass = liquid ? LiquidGlass.surface(c, LiquidGlass.Material.TINTED, 20) : null;
             setOrientation(HORIZONTAL);
             setGravity(Gravity.CENTER_VERTICAL);
             setPadding(0, Ui.dp(c, 2), 0, Ui.dp(c, 2));
@@ -84,6 +90,7 @@ final class RecentShelfChrome extends LinearLayout {
                 label.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 label.setGravity(Gravity.CENTER);
                 label.setBackground(Ui.touch(c, android.graphics.Color.TRANSPARENT, Palette.press(c), 14));
+                if (liquid) LiquidGlass.bindSpringPress(label);
                 PageMotion.click(label, v -> select.accept(index));
                 LayoutParams lp = new LayoutParams(0, LayoutParams.MATCH_PARENT, 1f);
                 if (i + 1 < labels.length) lp.setMarginEnd(Ui.dp(c, 7));
@@ -112,6 +119,20 @@ final class RecentShelfChrome extends LinearLayout {
 
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
+            if (liquid && trackGlass != null && activeGlass != null) {
+                for (View chip : labels) {
+                    trackGlass.setBounds(chip.getLeft(), chip.getTop(), chip.getRight(), chip.getBottom());
+                    trackGlass.draw(canvas);
+                }
+                int from = (int) position, to = Math.min(labels.length - 1, from + 1);
+                float fraction = position - from;
+                View a = labels[from], b = labels[to];
+                int l = Math.round(a.getLeft() + (b.getLeft() - a.getLeft()) * fraction);
+                int r = Math.round(a.getRight() + (b.getRight() - a.getRight()) * fraction);
+                activeGlass.setBounds(l, a.getTop(), r, a.getBottom());
+                activeGlass.draw(canvas);
+                return;
+            }
             pill.setColor(Palette.chip(getContext()));
             for (View chip : labels) canvas.drawRoundRect(chip.getLeft(), chip.getTop(), chip.getRight(),
                     chip.getBottom(), radius, radius, pill);

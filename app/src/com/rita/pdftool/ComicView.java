@@ -154,7 +154,7 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
         this.openLibrary = openLibrary;
         this.ctx = c;
         setOrientation(VERTICAL);
-        setBackgroundColor(Palette.pageBg(c));
+        setBackgroundColor(Palette.canvasBg(c));
         mode = fixedMode;
         this.recentFilter = recentFilter;
         this.refreshChrome = refreshChrome;
@@ -254,7 +254,7 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
         // 分隔线 1dp（1.24.18）：两页都是卡片行了，跟 PDF 用同一条
         list.setDividerHeight(Ui.dp(c, 10));
         list.setClipToPadding(false);
-        list.setBackgroundColor(Palette.pageBg(c));
+        list.setBackgroundColor(Palette.canvasBg(c));
         list.setAdapter(adapter);
         ThumbLoader.attachScrollPause(list);
         body.addView(list, new FrameLayout.LayoutParams(

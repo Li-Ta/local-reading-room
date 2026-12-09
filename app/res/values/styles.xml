@@ -97,4 +97,42 @@
         <item name="android:colorAccent">#4E6E6A</item>
         <item name="android:colorControlActivated">#4E6E6A</item>
     </style>
+    <style name="AppTheme.LiquidGlass" parent="AppTheme">
+        <item name="android:colorPrimary">#0A66D6</item>
+        <item name="android:colorPrimaryDark">#084FA8</item>
+        <item name="android:colorAccent">#0A66D6</item>
+        <item name="android:colorControlActivated">#0A66D6</item>
+        <item name="android:windowBackground">#E8EEF8</item>
+        <item name="android:statusBarColor">#E8EEF8</item>
+        <item name="android:navigationBarColor">#E8EEF8</item>
+        <item name="android:textColorPrimary">#101928</item>
+        <item name="android:textColorSecondary">#42526B</item>
+    </style>
+    <style name="AppTheme.LiquidGlass.Dark" parent="AppTheme.Dark">
+        <item name="android:colorPrimary">#6BB5FF</item>
+        <item name="android:colorPrimaryDark">#0B111C</item>
+        <item name="android:colorAccent">#6BB5FF</item>
+        <item name="android:colorControlActivated">#6BB5FF</item>
+        <item name="android:windowBackground">#0B111C</item>
+        <item name="android:statusBarColor">#0B111C</item>
+        <item name="android:navigationBarColor">#0B111C</item>
+        <item name="android:textColorPrimary">#F0F5FF</item>
+        <item name="android:textColorSecondary">#9FB2CC</item>
+    </style>
+    <style name="AppDialog.LiquidGlass" parent="AppDialog">
+        <item name="android:colorAccent">#0A66D6</item>
+        <item name="android:colorControlActivated">#0A66D6</item>
+        <item name="android:colorBackground">#F4F8FF</item>
+        <item name="android:textColorPrimary">#101928</item>
+        <item name="android:textColorSecondary">#42526B</item>
+        <item name="android:backgroundDimAmount">0.28</item>
+    </style>
+    <style name="AppDialog.LiquidGlass.Dark" parent="AppDialog.Dark">
+        <item name="android:colorAccent">#6BB5FF</item>
+        <item name="android:colorControlActivated">#6BB5FF</item>
+        <item name="android:colorBackground">#141E2E</item>
+        <item name="android:textColorPrimary">#F0F5FF</item>
+        <item name="android:textColorSecondary">#9FB2CC</item>
+        <item name="android:backgroundDimAmount">0.44</item>
+    </style>
 </resources>

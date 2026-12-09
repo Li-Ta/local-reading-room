@@ -21,8 +21,20 @@ public class BaseActivity extends Activity {
 
     protected void applyTheme() {
         UiPreset preset = Palette.preset(this);
-        setTheme(isDarkNow() ? R.style.AppTheme_Dark : preset == UiPreset.STUDIO ? R.style.AppTheme_Studio
-                : preset == UiPreset.MIST ? R.style.AppTheme_Mist : R.style.AppTheme);
+        boolean dark = isDarkNow();
+        int theme;
+        if (preset.isLiquidGlass()) {
+            theme = dark ? R.style.AppTheme_LiquidGlass_Dark : R.style.AppTheme_LiquidGlass;
+        } else if (dark) {
+            theme = R.style.AppTheme_Dark;
+        } else if (preset == UiPreset.STUDIO) {
+            theme = R.style.AppTheme_Studio;
+        } else if (preset == UiPreset.MIST) {
+            theme = R.style.AppTheme_Mist;
+        } else {
+            theme = R.style.AppTheme;
+        }
+        setTheme(theme);
         getWindow().setNavigationBarColor(Palette.pageBg(this));
     }
 

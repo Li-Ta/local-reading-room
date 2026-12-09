@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.rita.pdftool"
-    android:versionCode="179"
-    android:versionName="1.24.67">
+    android:versionCode="180"
+    android:versionName="1.24.68">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 

@@ -34,9 +34,15 @@ final class WorkspaceView extends LinearLayout {
     private final HomeResumePins resumePins;
     private final SwipePager legacy;
     private final FrameLayout body;
+    private final FrameLayout backdropLayer;
     private final WorkspaceNav nav;
     private final LinearLayout breadcrumb;
     private final RoomAmbience ambience;
+    private final boolean liquid;
+    private final android.graphics.drawable.Drawable liquidBreadcrumbBg;
+    private boolean breadcrumbElevated;
+    private int lastLensL = -1, lastLensT = -1, lastLensR = -1, lastLensB = -1;
+    private int navSafeBottom;
     private ScrollView scroll;
     private LinearLayout stack;
     private String destination = "home";
@@ -66,39 +72,74 @@ final class WorkspaceView extends LinearLayout {
         super(host); this.host = host; this.legacy = legacy;
         videoSettings = new VideoPrefs(host);
         resumePins = new HomeResumePins(host);
-        setOrientation(VERTICAL); setBackgroundColor(Palette.pageBg(host));
+        liquid = Palette.isLiquid(host);
+        liquidBreadcrumbBg = liquid ? LiquidGlass.surface(host, LiquidGlass.Material.CLEAR, 0) : null;
+        setOrientation(VERTICAL);
+        if (liquid) setBackground(RoomAmbience.backdrop(host));
+        else setBackgroundColor(Palette.pageBg(host));
         breadcrumb = new LinearLayout(host);
         breadcrumb.setGravity(Gravity.CENTER_VERTICAL);
         breadcrumb.setPaddingRelative(dp(20), dp(10), dp(18), dp(8));
-        breadcrumb.setBackgroundColor(Palette.pageBg(host));
+        breadcrumb.setBackgroundColor(Palette.canvasBg(host));
         addView(breadcrumb, new LayoutParams(-1, -2));
         body = new FrameLayout(host); addView(body, new LayoutParams(-1, 0, 1));
+        backdropLayer = new FrameLayout(host);
+        body.addView(backdropLayer, new FrameLayout.LayoutParams(-1, -1));
         ambience = new RoomAmbience(host);
-        body.addView(ambience, new FrameLayout.LayoutParams(-1, -1));
+        backdropLayer.addView(ambience, new FrameLayout.LayoutParams(-1, -1));
         if (legacy.getParent() instanceof ViewGroup) ((ViewGroup) legacy.getParent()).removeView(legacy);
-        body.addView(legacy, new FrameLayout.LayoutParams(-1, -1));
+        backdropLayer.addView(legacy, new FrameLayout.LayoutParams(-1, -1));
         nav = new WorkspaceNav(host);
         nav.setGravity(Gravity.CENTER_VERTICAL);
-        LayoutParams np = new LayoutParams(-1, -2);
-        addView(nav, np);
-        // The navigation bar has its own safe area. The six hit targets stay clear of system gestures.
-        nav.setOnApplyWindowInsetsListener((v, insets) -> {
-            int l = insets.getSystemWindowInsetLeft();
-            int r = insets.getSystemWindowInsetRight();
-            int b = insets.getSystemWindowInsetBottom();
-            if (Build.VERSION.SDK_INT >= 30) {   // api-guard: 30
-                android.graphics.Insets safe = insets.getInsets(WindowInsets.Type.navigationBars()
-                        | WindowInsets.Type.displayCutout());
-                l = safe.left;
-                r = safe.right;
-                b = safe.bottom;
-            }
-            if (np.leftMargin != l || np.rightMargin != r || np.bottomMargin != b) {
-                np.setMargins(l, 0, r, b);
-                v.setLayoutParams(np);
-            }
-            return insets;
-        });
+        if (liquid) {
+            FrameLayout.LayoutParams np = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+            int side = dp(14);
+            np.setMargins(side, 0, side, dp(10));
+            body.addView(nav, np);
+            // 液态玻璃模式：底栏悬浮在内容层上方，API 33+ 为背后内容开启真实透镜折射
+            nav.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> updateNavBackdropLens());
+            nav.setOnApplyWindowInsetsListener((v, insets) -> {
+                int l = insets.getSystemWindowInsetLeft();
+                int r = insets.getSystemWindowInsetRight();
+                int b = insets.getSystemWindowInsetBottom();
+                if (Build.VERSION.SDK_INT >= 30) {   // api-guard: 30
+                    android.graphics.Insets safe = insets.getInsets(WindowInsets.Type.navigationBars()
+                            | WindowInsets.Type.displayCutout());
+                    l = safe.left;
+                    r = safe.right;
+                    b = safe.bottom;
+                }
+                navSafeBottom = b;
+                int lm = l + side, rm = r + side, bm = b + dp(10);
+                if (np.leftMargin != lm || np.rightMargin != rm || np.bottomMargin != bm) {
+                    np.setMargins(lm, 0, rm, bm);
+                    v.setLayoutParams(np);
+                }
+                syncLiquidBottomPadding();
+                return insets;
+            });
+        } else {
+            LayoutParams np = new LayoutParams(-1, -2);
+            addView(nav, np);
+            // The navigation bar has its own safe area. The six hit targets stay clear of system gestures.
+            nav.setOnApplyWindowInsetsListener((v, insets) -> {
+                int l = insets.getSystemWindowInsetLeft();
+                int r = insets.getSystemWindowInsetRight();
+                int b = insets.getSystemWindowInsetBottom();
+                if (Build.VERSION.SDK_INT >= 30) {   // api-guard: 30
+                    android.graphics.Insets safe = insets.getInsets(WindowInsets.Type.navigationBars()
+                            | WindowInsets.Type.displayCutout());
+                    l = safe.left;
+                    r = safe.right;
+                    b = safe.bottom;
+                }
+                if (np.leftMargin != l || np.rightMargin != r || np.bottomMargin != b) {
+                    np.setMargins(l, 0, r, b);
+                    v.setLayoutParams(np);
+                }
+                return insets;
+            });
+        }
         buildNav();
         if (saved != null) {
             destination = Palette.preset(host).normalizeRoute(saved.getString("workspace.destination", "home"));
@@ -135,6 +176,40 @@ final class WorkspaceView extends LinearLayout {
     void settingsChrome(boolean detail) {
         if (legacyType != 4) return;
         nav.setVisibility(detail ? GONE : VISIBLE);
+        if (liquid) {
+            syncLiquidBottomPadding();
+            updateNavBackdropLens();
+        }
+    }
+
+    private void syncLiquidBottomPadding() {
+        if (!liquid) return;
+        int inset = nav.getVisibility() == VISIBLE ? navSafeBottom + dp(88) : 0;
+        if (legacy.getPaddingBottom() != inset) {
+            legacy.setClipToPadding(false);
+            legacy.setPadding(legacy.getPaddingLeft(), legacy.getPaddingTop(), legacy.getPaddingRight(), inset);
+        }
+        if (stack != null) {
+            int target = navSafeBottom + dp(96);
+            if (stack.getPaddingBottom() != target) {
+                stack.setPaddingRelative(dp(20), dp(6), dp(20), target);
+            }
+        }
+    }
+
+    private void updateNavBackdropLens() {
+        if (!liquid) return;
+        if (nav.getVisibility() != VISIBLE || nav.getWidth() <= 0 || nav.getHeight() <= 0) {
+            if (lastLensR > lastLensL) {
+                lastLensL = lastLensT = lastLensR = lastLensB = -1;
+                LiquidGlassShader.clearRenderEffect(backdropLayer);
+            }
+            return;
+        }
+        int l = nav.getLeft(), t = nav.getTop(), r = nav.getRight(), b = nav.getBottom();
+        if (l == lastLensL && t == lastLensT && r == lastLensR && b == lastLensB) return;
+        lastLensL = l; lastLensT = t; lastLensR = r; lastLensB = b;
+        LiquidGlassShader.applyBackdropLens(backdropLayer, l, t, r, b, dp(28), dp(6), dp(1.2f), 0.55f);
     }
     void openLibrary(int kind) {
         host.onWorkspaceNavigated();
@@ -177,9 +252,9 @@ final class WorkspaceView extends LinearLayout {
         if (recordsThread != null) recordsThread.interrupt();
         loadingRecords = false;
         nav.setVisibility(VISIBLE);
-        ambience.setVisibility(!showingLegacy() && "home".equals(destination) ? VISIBLE : GONE);
+        ambience.setVisibility((liquid || (!showingLegacy() && "home".equals(destination))) ? VISIBLE : GONE);
         paintNav(); breadcrumb.removeAllViews();
-        if (scroll != null) { body.removeView(scroll); scroll = null; }
+        if (scroll != null) { backdropLayer.removeView(scroll); scroll = null; }
         if (showingLegacy()) {
             legacy.setVisibility(VISIBLE);
             host.showLegacyTab(legacyType);
@@ -191,6 +266,10 @@ final class WorkspaceView extends LinearLayout {
                 header(FORMATS[legacyType], legacyType == 3 ? "最近 · 收藏 · 视频库" : "最近 · 收藏 · 书库",
                         direct ? null : () -> { legacyType = -1; render(); });
             }
+            if (liquid) {
+                syncLiquidBottomPadding();
+                updateNavBackdropLens();
+            }
             PageMotion.enter(legacy, 0, 4, 0);
             return;
         }
@@ -198,10 +277,28 @@ final class WorkspaceView extends LinearLayout {
         scroll = new ScrollView(host); scroll.setFillViewport(true); scroll.setClipToPadding(false);
         scroll.setVerticalScrollBarEnabled(false);
         stack = new LinearLayout(host); stack.setOrientation(VERTICAL);
-        stack.setPaddingRelative(dp(20), dp(6), dp(20), dp(24));
+        stack.setPaddingRelative(dp(20), dp(6), dp(20), liquid ? (navSafeBottom + dp(96)) : dp(24));
         scroll.addView(stack, new ScrollView.LayoutParams(-1, -2));
-        body.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
-        scroll.setOnScrollChangeListener((v, x, y, oldX, oldY) -> breadcrumb.setElevation(y > dp(10) ? dp(5) : 0));
+        backdropLayer.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+        if (liquid) updateNavBackdropLens();
+        breadcrumbElevated = false;
+        if (liquid) {
+            breadcrumb.setBackgroundColor(Palette.canvasBg(host));
+            breadcrumb.setElevation(0);
+        }
+        scroll.setOnScrollChangeListener((v, x, y, oldX, oldY) -> {
+            boolean raised = y > dp(10);
+            if (liquid) {
+                if (raised != breadcrumbElevated) {
+                    breadcrumbElevated = raised;
+                    breadcrumb.setBackground(raised ? liquidBreadcrumbBg : null);
+                    if (!raised) breadcrumb.setBackgroundColor(Palette.canvasBg(host));
+                    breadcrumb.setElevation(raised ? dp(4) : 0);
+                }
+            } else {
+                breadcrumb.setElevation(raised ? dp(5) : 0);
+            }
+        });
         switch (destination) {
             case "favorites": header("收藏", "四个板块的收藏", () -> route("home")); break;
             case "files": header("文件入口", "浏览本地目录", () -> route("home")); break;
@@ -460,7 +557,13 @@ final class WorkspaceView extends LinearLayout {
             });
             boolean selected = i == format;
             chip.setTextColor(selected ? Palette.onPrimary(host) : Palette.textSub(host));
-            chip.setBackground(Ui.touch(host, selected ? Palette.primary(host) : Color.TRANSPARENT, Palette.press(host), 18));
+            if (liquid) {
+                chip.setBackground(LiquidGlass.interactiveSurface(host,
+                        selected ? LiquidGlass.Material.TINTED : LiquidGlass.Material.FROSTED, 22, Palette.dark(host), 0));
+                LiquidGlass.bindSpringPress(chip);
+            } else {
+                chip.setBackground(Ui.touch(host, selected ? Palette.primary(host) : Color.TRANSPARENT, Palette.press(host), 18));
+            }
             LayoutParams lp = new LayoutParams(dp(62), dp(48)); lp.rightMargin = dp(5); chips.addView(chip, lp);
             if (selected && animateSelection) PageMotion.tapAfterLayout(chip, Palette.onPrimary(host));
         }
@@ -468,12 +571,21 @@ final class WorkspaceView extends LinearLayout {
     }
     private void libraryModes(boolean animateSelection) {
         LinearLayout tabs = new LinearLayout(host);
+        if (liquid) {
+            tabs.setBackground(LiquidGlass.surface(host, LiquidGlass.Material.FROSTED, 18));
+            int pad = dp(4);
+            tabs.setPadding(pad, pad, pad, pad);
+        }
         String[] labels = {"全部", "收藏", "文件夹"}, routes = {"library", "favorites", "files"};
         for (int i = 0; i < labels.length; i++) {
             String target = routes[i];
             TextView t = action(labels[i], () -> route(target, SelectionMotion.MODE));
             boolean selected = destination.equals(target);
-            if (selected) t.setBackground(Ui.rect(Palette.tint(host), dp(Palette.controlRadius(host))));
+            if (selected) {
+                t.setBackground(liquid
+                        ? LiquidGlass.surface(host, LiquidGlass.Material.LENS, 14)
+                        : Ui.rect(Palette.tint(host), dp(Palette.controlRadius(host))));
+            }
             tabs.addView(t, new LayoutParams(0, dp(48), 1));
             if (selected && animateSelection) PageMotion.tapAfterLayout(t);
         }
@@ -705,7 +817,13 @@ final class WorkspaceView extends LinearLayout {
         go.setTextColor(actionInk);
         PageMotion.click(go, actionInk, v -> open(item));
         go.setOnLongClickListener(v -> { itemMenu(item, true); return true; });
-        go.setBackground(Ui.touch(host, Palette.primary(host), Palette.press(host), 24));
+        if (liquid) {
+            go.setBackground(LiquidGlass.interactiveSurface(host, LiquidGlass.Material.TINTED, 24, Palette.dark(host), 0));
+            go.setElevation(dp(3));
+            LiquidGlass.bindSpringPress(go);
+        } else {
+            go.setBackground(Ui.touch(host, Palette.primary(host), Palette.press(host), 24));
+        }
         go.setPaddingRelative(dp(12), dp(7), dp(12), dp(7));
         LinearLayout footer = new LinearLayout(host);
         footer.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
@@ -977,7 +1095,9 @@ final class WorkspaceView extends LinearLayout {
     }
     private void addEmpty(String title, String hint, boolean ignored) {
         LinearLayout empty = new LinearLayout(host); empty.setOrientation(VERTICAL); empty.setPadding(dp(18), dp(24), dp(18), dp(24));
-        empty.setBackground(Ui.outline(host, Palette.cardBg(host), Palette.divider(host), Palette.radius(host)));
+        empty.setBackground(liquid
+                ? LiquidGlass.surface(host, LiquidGlass.Material.FROSTED, Palette.radius(host))
+                : Ui.outline(host, Palette.cardBg(host), Palette.divider(host), Palette.radius(host)));
         empty.addView(Ui.text(host, title, 18, Palette.textMain(host)));
         TextView message = Ui.text(host, hint, 13, Palette.textSub(host)); message.setPadding(0, dp(10), 0, 0); empty.addView(message); add(empty, 16);
     }
@@ -986,7 +1106,6 @@ final class WorkspaceView extends LinearLayout {
         int[] icons = {R.drawable.ic_media_home, ICONS[0], ICONS[1], ICONS[2], ICONS[3], R.drawable.ic_gear};
         ColorStateList ink = new ColorStateList(new int[][]{{android.R.attr.state_selected}, {}},
                 new int[]{Palette.accent(host), Palette.textSub(host)});
-        int radius = 14;
         // https://developer.android.com/guide/topics/ui/accessibility/apps#touch-targets
         for (int i = 0; i < NAV_ROUTES.length; i++) {
             final String route = NAV_ROUTES[i];
@@ -996,12 +1115,21 @@ final class WorkspaceView extends LinearLayout {
             item.setMinimumHeight(dp(52));
             item.setFocusable(true);
             item.setContentDescription(labels[i]);
+            int radius = liquid ? 24 : 14;
             StateListDrawable focus = new StateListDrawable();
             focus.addState(new int[]{android.R.attr.state_focused},
                     Ui.outline(host, Color.TRANSPARENT, Palette.primary(host), radius));
             focus.addState(new int[0], Ui.rect(Color.TRANSPARENT, dp(radius)));
-            item.setBackground(new RippleDrawable(ColorStateList.valueOf(Palette.press(host)), focus,
-                    Ui.rect(Color.WHITE, dp(radius))));
+            if (liquid) {
+                // 液态玻璃底栏由 WorkspaceNav 透镜统一承担切换动效，不叠矩形按压波纹以免切页显出方框
+                item.setBackground(focus);
+                if (Build.VERSION.SDK_INT >= 26) { // api-guard: 26
+                    item.setDefaultFocusHighlightEnabled(false);
+                }
+            } else {
+                item.setBackground(new RippleDrawable(ColorStateList.valueOf(Palette.press(host)), focus,
+                        Ui.rect(Color.WHITE, dp(radius))));
+            }
             ImageView image = new ImageView(host);
             image.setImageResource(icons[i]);
             image.setImageTintList(ink);
