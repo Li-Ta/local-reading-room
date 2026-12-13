@@ -7,12 +7,16 @@ import android.net.Uri;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
+import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 
 /** Imported locations are only hints. No URI in a backup is opened or granted access. */
 final class VideoBackup {
-    private static final int LIMIT = 2000;
+    // One pending list is shared by manual links, directory batches and imports.
+    private static final Object WRITE_LOCK = new Object();
     private final Context context;
     private final SharedPreferences prefs;
 
@@ -52,7 +56,7 @@ final class VideoBackup {
             this.position = Math.max(0, duration > 0 ? Math.min(position, duration) : position);
             this.recent = recent;
             this.favorite = favorite;
-            this.finished = finished;
+            this.finished = finished && this.position == 0;
         }
 
         String key() { return hint.length() + ":" + hint + title; }
@@ -63,11 +67,25 @@ final class VideoBackup {
         }
 
         Record merge(Record other) {
-            int progress = finished == other.finished ? Math.max(position, other.position) : finished ? position : other.position;
-            return new Record(title, hint, progress, Math.max(duration, other.duration),
+            // A completed record stores position zero. Never let that erase a rewatch.
+            return new Record(title, hint, Math.max(position, other.position), Math.max(duration, other.duration),
                     recent || other.recent, favorite || other.favorite, finished || other.finished,
                     bytes >= 0 ? bytes : other.bytes);
         }
+
+        Record withPending(Record pending) {
+            if (!finished && position == 0) return merge(pending);
+            // A live local position or completion supersedes a stale imported hint.
+            return new Record(title, hint, position, duration > 0 ? duration : pending.duration,
+                    recent || pending.recent, favorite || pending.favorite, finished,
+                    bytes >= 0 ? bytes : pending.bytes);
+        }
+    }
+
+    String pendingSummary() {
+        // Older versions stored only JSON. Avoid parsing a full backup while building the settings page.
+        int count = prefs.getInt("count", prefs.contains("records") ? -1 : 0);
+        return count < 0 ? "查看待关联记录" : count + " 条待关联";
     }
 
     Map<String, Record> pending() {
@@ -76,10 +94,11 @@ final class VideoBackup {
     }
 
     JSONObject exportData() throws JSONException {
-        Map<String, Record> records = pending();
+        Map<String, Record> records = new LinkedHashMap<>();
         VideoHistory history = new VideoHistory(context);
         for (VideoHistory.Entry entry : history.entries()) add(records, fromEntry(entry, true, false));
         for (VideoHistory.Entry entry : history.favorites()) add(records, fromEntry(entry, false, true));
+        for (Record hint : pending().values()) records.merge(hint.key(), hint, Record::withPending);
         return new JSONObject().put("records", encode(records))
                 .put("blockedFolders", new JSONObject(new VideoFolderBlocks(context).entries()));
     }
@@ -100,22 +119,26 @@ final class VideoBackup {
     int importData(JSONObject data) throws JSONException {
         if (data == null) return pending().size();
         Map<String, Record> incoming = records(data.optJSONArray("records"));
-        Map<String, Record> combined = pending();
-        for (Record record : incoming.values()) add(combined, record);
-        save(combined);
+        int count;
+        synchronized (WRITE_LOCK) {
+            Map<String, Record> combined = pending();
+            for (Record record : incoming.values()) add(combined, record);
+            save(combined);
+            count = combined.size();
+        }
         JSONObject blocked = data.optJSONObject("blockedFolders");
         if (blocked != null) {
             VideoFolderBlocks blocks = new VideoFolderBlocks(context);
             Map<String, String> existing = blocks.entries();
             java.util.Iterator<String> keys = blocked.keys();
-            for (int n = 0; n < LIMIT && keys.hasNext(); n++) {
+            while (keys.hasNext()) {
                 String key = keys.next();
                 Object raw = blocked.opt(key);
                 if (raw instanceof String && ((String) raw).length() <= 512 && key.length() <= 4096
                         && !existing.containsKey(key) && validBlock(key)) blocks.add(key, (String) raw);
             }
         }
-        return combined.size();
+        return count;
     }
 
     private static boolean validBlock(String key) {
@@ -126,28 +149,54 @@ final class VideoBackup {
                 && path.indexOf('\0') < 0 && !path.endsWith("/");
     }
 
+    static final class Link {
+        final Uri video, parent;
+        final String name;
+        Link(Uri video, Uri parent, String name) {
+            this.video = video; this.parent = parent; this.name = name;
+        }
+    }
+
     boolean link(String key, Uri video, Uri parent, String chosenName) throws JSONException {
-        Map<String, Record> records = pending();
-        Record record = records.get(key);
-        if (record == null) return false;
-        VideoHistory.Entry saved = new VideoHistory.Entry(null, chosenName, record.position, record.duration,
-                record.finished, parent);
-        if (!new VideoHistory(context).relink(saved, video, record.recent, record.favorite)) return false;
-        records.remove(key);
-        save(records);
-        return true;
+        return linkAll(Collections.singletonMap(key, new Link(video, parent, chosenName))).contains(key);
+    }
+
+    Set<String> linkAll(Map<String, Link> selected) throws JSONException {
+        synchronized (WRITE_LOCK) {
+            Map<String, Record> records = pending();
+            Set<String> done = new LinkedHashSet<>();
+            VideoHistory history = new VideoHistory(context);
+            VideoHistory.RestoreBatch batch = history.new RestoreBatch();
+            for (Record record : records.values()) {
+                String key = record.key();
+                Link link = selected.get(key);
+                if (link == null) continue;
+                VideoHistory.Entry saved = new VideoHistory.Entry(null, link.name, record.position, record.duration,
+                        record.finished, link.parent);
+                try {
+                    if (batch.add(saved, link.video, record.recent, record.favorite)) done.add(key);
+                } catch (RuntimeException ignored) { /* Leave this provider's record pending. */ }
+            }
+            if (done.isEmpty() || !batch.apply()) return Collections.emptySet();
+            records.keySet().removeAll(done);
+            save(records);
+            return done;
+        }
     }
 
     void forget(String key) throws JSONException {
-        Map<String, Record> records = pending();
-        records.remove(key);
-        save(records);
+        synchronized (WRITE_LOCK) {
+            Map<String, Record> records = pending();
+            records.remove(key);
+            save(records);
+        }
     }
 
     private static Map<String, Record> records(JSONArray array) {
         Map<String, Record> records = new LinkedHashMap<>();
         if (array == null) return records;
-        for (int i = 0; i < Math.min(array.length(), LIMIT); i++) {
+        // The enclosing backup already enforces its byte limit. Never silently truncate a valid export.
+        for (int i = 0; i < array.length(); i++) {
             JSONObject obj = array.optJSONObject(i);
             if (obj == null) continue;
             Object title = obj.opt("title"), hint = obj.opt("locationHint");
@@ -162,9 +211,8 @@ final class VideoBackup {
         return records;
     }
 
-    private static void add(Map<String, Record> into, Record record) {
-        Record old = into.get(record.key());
-        if (old != null || into.size() < LIMIT) into.put(record.key(), old == null ? record : old.merge(record));
+    static void add(Map<String, Record> into, Record record) {
+        into.merge(record.key(), record, Record::merge);
     }
 
     private static JSONArray encode(Map<String, Record> records) throws JSONException {
@@ -174,6 +222,6 @@ final class VideoBackup {
     }
 
     private void save(Map<String, Record> records) throws JSONException {
-        prefs.edit().putString("records", encode(records).toString()).apply();
+        prefs.edit().putString("records", encode(records).toString()).putInt("count", records.size()).apply();
     }
 }

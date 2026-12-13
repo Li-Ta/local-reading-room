@@ -41,7 +41,7 @@ final class AppUpdates {
             presentPending();
             return;
         }
-        if (!checkedDisk || (readyVersion == null && automaticCheckDue(activity))) check(false);
+        if (userRequested || !checkedDisk || (readyVersion == null && automaticCheckDue(activity))) check(false);
     }
 
     void pause(MainActivity activity) {
@@ -79,7 +79,8 @@ final class AppUpdates {
         }
         if (checking) return;
         checking = true;
-        lastAttempt = SystemClock.elapsedRealtime();
+        boolean network = userRequested || automaticCheckDue(host);
+        if (network) lastAttempt = SystemClock.elapsedRealtime();
         Context context = host.getApplicationContext();
         boolean readSaved = !checkedDisk;
         worker.execute(() -> {
@@ -87,6 +88,15 @@ final class AppUpdates {
                 String saved = readSaved ? GitHubUpdate.savedVersion(context) : null;
                 if (saved != null) {
                     ui.post(() -> finishCheck(null, saved, false));
+                    return;
+                }
+                if (!network) {
+                    ui.post(() -> {
+                        checkedDisk = true;
+                        checking = false;
+                        // A manual check may have arrived while we were reading the saved APK.
+                        if (userRequested && host != null) check(false);
+                    });
                     return;
                 }
                 GitHubUpdate release = GitHubUpdate.check(context);

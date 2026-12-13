@@ -74,6 +74,42 @@ class PresetUiContracts(unittest.TestCase):
         source = self.read('NovelTextView')
         rebuild = self.method(source[source.index('private void rebuildLayout'):], 'rebuildLayout')
         self.assertIn('if (end) goToChapterEnd();\n        else seekDisplayChar(anchor, lineFraction);', rebuild)
+    def test_reader_recovery_after_a_slow_open(self):
+        source = self.read('NovelTextView')
+        self.assertIn('layout.resumeOffset(pendingCharacter, pendingIllustration)', source)
+        self.assertIn('anchor = pageAnchor(pendingPage, pendingRatio)', source)
+        novel = self.read('NovelActivity')
+        self.assertIn('if (loaded && view != null && view.pageCount() > 0', novel)
+        self.assertIn('Prefs.addReadingSpan(start, sec)', novel)
+        pdf = self.read('PdfActivity')
+        self.assertNotIn('putStringArrayList(STATE_READ_ORDER', pdf)
+        self.assertIn('ReadOrderStore.load(cache, dir, savedKey)', pdf)
+        self.assertIn('comicDocument = pdfView.isComicEngine()', pdf)
+    def test_disk_probe_respects_network_cooldown(self):
+        source = self.read('AppUpdates')
+        start = source.index('boolean network = userRequested || automaticCheckDue(host)')
+        probe = source.index('GitHubUpdate.savedVersion(context)', start)
+        guard = source.index('if (!network)', probe)
+        fetch = source.index('GitHubUpdate.check(context)', guard)
+        self.assertIn('return;', source[guard:fetch])
+        self.assertIn('if (userRequested && host != null) check(false)', source[guard:fetch])
+    def test_floating_navigation_reserves_measured_space(self):
+        source = self.read('WorkspaceView')
+        self.assertIn('nav.getHeight() + dp(18)', source)
+        self.assertIn('clearance - Glass.navInsetPx(host)', source)
+        pager = self.read('SwipePager')
+        self.assertIn('height - getPaddingBottom()', pager)
+        self.assertEqual(pager.count('pageHeight(getHeight())'), 2)
+        self.assertIn('pageHeight(MeasureSpec.getSize(heightSpec))', pager)
+    def test_video_uses_ready_session_for_controls_and_cover(self):
+        player = self.read('VideoActivity')
+        self.assertIn('episodeButton.setVisibility(!loadingNeighbors', player)
+        self.assertIn('if (hasTrackChoices())', player)
+        state = player[player.index('public void onState('):player.index('public void onEnd(')]
+        self.assertIn('savePreviewFrame();', state)
+        self.assertIn('if (!wantsPlay)', self.read('VideoPlayback'))
+        picker = self.read('MainActivity')
+        self.assertLess(picker.index('!VideoBackup.isVideo(app, uri, name)'), picker.index('VideoActivity.open(this, uri)'))
     def test_state_and_async_results_are_guarded(self):
         source = self.read('WorkspaceView')
         for name in ['destination','format','legacy','legacyTab','scroll','query','allRecent']:

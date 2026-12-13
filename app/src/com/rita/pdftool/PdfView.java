@@ -221,25 +221,6 @@ public class PdfView extends View {
     /** 单页位图像素上限（长条漫画页可达 1:13，不限会 OOM） */
     private static final long MAX_PAGE_PIXELS = 9_000_000L;
 
-    /**
-     * 关闭引擎/停渲染线程时，**主线程**最多等这么久（毫秒）。
-     *
-     * <p>⚠️ 这个值直接决定「退出阅读页卡不卡」。
-     *
-     * <p>原来主线程会 `await(3s)` + `join(3s)`，合计最长 6 秒。单次渲染一张
-     * 9MP 长条页要 200~300ms，慢的时候（大文件 + 自动裁边）能到秒级——
-     * 于是在 onDestroy / onDetachedFromWindow 里把主线程钉死，实测表现为
-     * 「退出时黑屏卡一下」，极端情况直接 ANR。
-     *
-     * <p>缩到 200ms 的依据：绝大多数情况（<200ms）仍能同步关干净、行为不变；
-     * 超时也不泄漏——closeTask 留在队列里，渲染线程跑完手上这页就会执行它
-     * （`renderLoop` 的退出条件「停下来且队列空才退」保证这一点）。
-     * 唯一代价是「后台线程多活一小会儿」，比卡住 UI 划算得多。
-     */
-    private static final long MAIN_THREAD_CLOSE_WAIT_MS = 200L;
-    /** 非主线程关引擎时等满（理论上只有兜底路径会走到） */
-    private static final long BG_THREAD_CLOSE_WAIT_MS = 3000L;
-
     /** drawHorizontal 的绘制顺序：左右邻页先画，当前页最后画（压在上面） */
     private static final int[] DRAW_ORDER = {-1, 1, 0};
 
@@ -382,7 +363,9 @@ public class PdfView extends View {
      * 算出来的 scrollY 是错的。这里先存下来，等真实比例就绪
      * （{@link #submitRatioTask} 的回调）再一次性摆好。
      */
-    private volatile float[] pendingRestore = null;
+    private float[] pendingRestore;
+    private float[] nextRestore;
+    private String openedPath;
 
     // ---------- 位图缓存 ----------
     private volatile LruCache<Integer, Bitmap> cache;
@@ -390,7 +373,8 @@ public class PdfView extends View {
     // ---------- 渲染线程 ----------
     private Thread renderThread;
     private volatile boolean renderRunning = false;
-    /** 控制类任务（读比例、关引擎）：必须跑完，优先级最高 */
+    /** 收尾队列独立于可取消的任务。只有创建引擎的工作线程执行 close。 */
+    private final ArrayDeque<PdfEngine> retiredEngines = new ArrayDeque<>();
     private final ArrayDeque<Runnable> tasks = new ArrayDeque<>();
     /** 待渲染的页：按「离视口多远」排序 */
     /**
@@ -439,15 +423,17 @@ public class PdfView extends View {
      * 让 Activity 能提示「可以降到省内存档」。这里只负责报事实，
      * **不改用户的渲染质量设置** —— 设置是用户的，静默改掉比不变还糟。
      */
-    private void markRenderFailed(int index) {
+    private void markRenderFailed(int index, int gen) {
         int failedCount;
         synchronized (taskLock) {
+            if (!renderRunning || gen != renderGen) return;
             failedPages.add(index);
             failedAtScale = scale;
             failedCount = failedPages.size();
         }
         final int count = failedCount;
         MAIN_HANDLER.post(() -> {
+            if (gen != renderGen) return;
             Listener l = listener;
             if (l != null) {
                 try {
@@ -702,7 +688,12 @@ public class PdfView extends View {
      *                 {@link Listener#onNeedPassword()} 通知调用方弹输入框。
      */
     public void open(String path, String password) {
+        // 仅同一文件重试密码时沿用未消费的续读位置。
+        float[] restore = nextRestore != null ? nextRestore
+                : path != null && path.equals(openedPath) ? pendingRestore : null;
         close();
+        openedPath = path;
+        pendingRestore = restore;
         cropCache.clear();          // 换文档必须清，否则上一本的裁边结果会套到新页上
         // 失败名单在 close() 里已经清了（见那里的注释），这里不用重复。
         // ⚠️ 「到头」去重标记也要清（1.9.7 踩到）：不清的话，
@@ -712,22 +703,7 @@ public class PdfView extends View {
         // 同理，「第一页已画出像素」的去重标记也要复位（1.11.3）：
         // 自动接下一卷时是同一个 PdfView 换文档，不清就不可能再报第二次。
         firstPageNotified = false;
-        // 🔴 换文档必须递增渲染代际（1.9.8 修的真 bug）。
-        //
-        // beginJump() 只在「同一文档内跳转」时调，open() 从来没调过它，
-        // 所以换书后 renderGen 还是旧值。后果是**上一本书的渲染任务仍然"有效"**：
-        //
-        //   closeEngineSafely() 里主线程 done.await(200ms) 等渲染线程收尾，
-        //   若这 200ms 内它正好渲完一页并 MAIN_HANDLER.post() 出去，
-        //   主线程走完 close + open 之后才执行这个 post —— 而 post 里只判
-        //   `engine != null && pageCount != 0`，读的是**执行时**的字段，
-        //   于是旧文档第 N 页的位图被 put 进新文档的 cache[index]。
-        //   enqueueRender() 见 cached 就 return（缓存命中），
-        //   新文档第 N 页会**永久显示上一本书的内容**，直到被 LRU 挤掉。
-        //
-        // 递增代际后，那个迟到的 post 里 `gen != renderGen` 成立，位图被 recycle 掉。
-        // （renderGen 在 runRenderJob 的复核点 :1345 和回投处都会用到，
-        //   主线程自增、渲染线程 volatile 读，语义与 beginJump 完全一致。）
+        // 独立于打开序号，使上一文档已投递的位图失效。
         beginJump();
 
         // ⚠️⚠️ 1.14.11（H2）：引擎**在渲染线程上创建**，主线程不再同步等解析。
@@ -747,7 +723,7 @@ public class PdfView extends View {
         if (!startRenderThread()) {
             if (Debug.ON) Debug.log("open(): 渲染线程起不来，拒绝打开");
             opening = false;
-            if (listener != null) listener.onError("上次的渲染还没收尾，请稍后再试");
+            if (listener != null) listener.onError("无法启动渲染线程，请稍后再试");
             return;
         }
         submitTask(() -> {
@@ -785,7 +761,7 @@ public class PdfView extends View {
      */
     private void openFinishedOnMain(int seqAtOpen, PdfEngine opened,
                                     Throwable failure, boolean needPw, boolean panicked, String openMsg) {
-        // Never enqueue cleanup onto a stopped queue: renderLoop's finally owns stale results.
+        // 已取消的打开由工作线程或收尾队列负责关闭。
         if (seqAtOpen != openSeq) return;
         synchronized (taskLock) {
             if (!renderRunning || pendingOpenedEngine != opened) return;
@@ -809,7 +785,6 @@ public class PdfView extends View {
             }
             return;
         }
-        engine = opened;
         pageCount = opened.pageCount();
         if (Debug.ON) Debug.log("open(): pages=" + pageCount + " engine=" + opened.name());
 
@@ -846,6 +821,9 @@ public class PdfView extends View {
         // 不该被当成有效结果。
         openSeq++;
         opening = false;
+        openedPath = null;
+        nextRestore = null;
+        pendingRestore = null;
         continueFromVerticalSwipe = false;
         scroller.forceFinished(true);
         flinging = false;
@@ -853,36 +831,23 @@ public class PdfView extends View {
         // 不停的话下面把 pageCount 清零之后还会有一拍打进来，
         // 虽然 isPositionReady() 会挡住，但白白多一次 post 循环。
         stopAutoRead(false);
-        // 顺序很重要：先让引擎在渲染线程上关掉，再停线程。
-        // 反过来的话，渲染线程可能在 native 里用着句柄就被释放 → SIGSEGV。
-        closeEngineSafely();
-        stopRenderThread();
-        if (cache != null) { cache.evictAll(); cache = null; }
-        // ⚠️ 这几个是「跨文档会串味」的状态，必须清：
-        // - inFlight：换文档后同一页码会被误判成「正在渲」，于是**永远不渲那一页**
-        //   （位图已随 cache 一起没了，但 inFlight 里还留着页码）。
-        // - pageJobs：队列残留会在新文档上引用旧的页码。
-        //
-        // ⚠️⚠️ **但绝不能在这里无脑 `tasks.clear()`**（1.8.4 修的坑）：
-        // closeEngineSafely 超时后，stopRenderThread 会把那条「关引擎」任务
-        // 特意留在队列里（注释写着"必须留住"）。这里再 clear 一次就等于
-        // 把它抹掉 —— 渲染线程随后发现队列空、直接退出，
-        // `nativeClose` 永不调用，native 文档 + 整份 mmap 永久泄漏。
-        // 1.8.3 就是栽在这个自相矛盾上：前面刚保下来，后面又清掉。
-        // 正解跟 stopRenderThread 用同一个规矩：清别的，留住那条。
+        // 不等待正在进行的原生渲染。工作线程会在下一次打开之前释放旧引擎。
         synchronized (taskLock) {
+            renderRunning = false;
+            renderGen++;
+            if (engine != null) retiredEngines.addLast(engine);
+            if (pendingOpenedEngine != null) retiredEngines.addLast(pendingOpenedEngine);
+            engine = null;
+            pendingOpenedEngine = null;
+            tasks.clear();
+            pageJobs.clear();
             inFlight.clear();
-            // 换文档必须放行失败页（1.14.9）：这一页在上一本里渲不出来，
-            // 跟新文档毫无关系。不清的话，新书同页码会被误跳过。
             failedPages.clear();
             failedAtScale = -1f;
-            pageJobs.clear();
-            Runnable keep = pendingCloseTask;
-            tasks.clear();
-            if (keep != null) tasks.addLast(keep);
             taskLock.notifyAll();
         }
-        suppressAllowPage = -1;
+        if (cache != null) { cache.evictAll(); cache = null; }
+        setSuppressRender(false);
         pageCount = 0;
         comicGifs.clear();
         pendingComicGifs.clear();
@@ -1033,6 +998,7 @@ public class PdfView extends View {
 
     public int getCurrentPage() { return current; }
     public int getPageCount() { return pageCount; }
+    public boolean isComicEngine() { return engine instanceof ComicEngine; }
     public boolean isVertical() { return vertical; }
 
     // ==================== 自动阅读（1.14.0）====================
@@ -1169,7 +1135,7 @@ public class PdfView extends View {
      * 不会像以前那样被 `scrollY = pageTops[current]` 顶回页首。
      */
     public void setPendingRestore(int page, float ratio) {
-        pendingRestore = new float[]{Math.max(0, page), Math.max(0f, Math.min(1f, ratio))};
+        nextRestore = new float[]{Math.max(0, page), Math.max(0f, Math.min(1f, ratio))};
     }
 
     public void setDark(boolean d) {
@@ -1359,8 +1325,12 @@ public class PdfView extends View {
      * 否则页高还是占位值，算出来的 scrollY 是错的。
      */
     public void goPosition(int page, float ratio) {
-        if (pageCount == 0) return;
+        if (pageCount == 0) {
+            if (opening) pendingRestore = new float[]{Math.max(0, page), Math.max(0f, Math.min(1f, ratio))};
+            return;
+        }
         int n = Math.max(0, Math.min(pageCount - 1, page));
+        if (!isPositionReady()) pendingRestore = new float[]{n, Math.max(0f, Math.min(1f, ratio))};
         current = n;
         pageScrollX = 0;
         panX = 0;            // 换页/切模式/复位后，平移量必须一起归零
@@ -1554,7 +1524,10 @@ public class PdfView extends View {
     }
 
     public void goPage(int idx) {
-        if (pageCount == 0) return;
+        if (pageCount == 0) {
+            if (opening && idx >= 0) pendingRestore = new float[]{idx, 0f};
+            return;
+        }
         // ⚠️ 「越界」要单独判，不能被 clamp 悄悄吃掉（1.9.7）。
         //
         // goPage 会把 idx 夹进 [0, pageCount-1]。底栏「下一页」在末页时
@@ -1587,6 +1560,7 @@ public class PdfView extends View {
         if (idx > 0) startNotified = false;
 
         int n = Math.max(0, Math.min(pageCount - 1, idx));
+        if (!isPositionReady()) pendingRestore = new float[]{n, 0f};
         current = n;
         pageScrollX = 0;
         panX = 0;            // 换页/切模式/复位后，平移量必须一起归零
@@ -1772,10 +1746,13 @@ public class PdfView extends View {
         if (Debug.ON) Debug.log("onSizeChanged " + ow + "x" + oh + " -> " + w + "x" + h + " pages=" + pageCount);
         if (engine != null && pageCount > 0 && w > 0 && h > 0) {
             if (w != ow || !layoutReady) {
+                boolean firstLayout = !layoutReady;
                 initCache();
                 computeLayout();
                 layoutReady = true;
-                if (w != ow && vertical && pageTops != null && current < pageTops.length) {
+                if (firstLayout) {
+                    applyPendingPosition();
+                } else if (w != ow && vertical && pageTops != null && current < pageTops.length) {
                     scrollY = pageTops[current] * scale;
                 }
             }
@@ -1796,202 +1773,23 @@ public class PdfView extends View {
 
     // ==================== 渲染线程 ====================
 
-    /**
-     * 起渲染线程。
-     *
-     * @return true = 线程已就绪；false = 上一条线程还没退干净，**拒绝起新的**
-     *         （此时 renderRunning 仍是 false、renderThread 仍是 null，
-     *          调用方必须知道这个坏状态，否则会变成「引擎开着但没人渲染」）
-     */
+    /** 启停与取任务共用 taskLock。上一本还在渲染时，新打开请求直接排在其收尾之后。 */
     private boolean startRenderThread() {
-        if (renderThread != null) return true;
-        // ⚠️ 别在「上一条线程还没死透」时起新的。
-        //
-        // stopRenderThread 的 join(3000) 可能超时（单次渲染 >3s），此时
-        // 旧线程 T1 仍活着、而 renderThread 字段已被置 null。
-        // 若这时再 open()，就会起 T2 并把 renderRunning 重新置 true ——
-        // T1 也会从循环里醒过来，**两条线程同时调同一个引擎**。
-        // 而两个引擎都明确不是线程安全的，那是 native 级崩溃。
-        //
-        // 这里用「等一下 + 复核」代替裸奔：旧线程确实退出了才起新的。
-        Thread old = lastDeadThread;
-        if (old != null && old.isAlive()) {
-            // ⚠️ 只有 200ms（1.9.1）：老线程多半只是在收尾最后一页渲染，
-            // 等太久会把「打开下一本文档」也拖慢。等不到就拒绝起新线程，
-            // 由 open() 放弃本次打开并明确报错——比两条线程共用一个引擎安全。
-            try { old.join(MAIN_THREAD_CLOSE_WAIT_MS); } catch (InterruptedException ie) {
-                Thread.currentThread().interrupt();
-            }
-            if (old.isAlive()) {
-                // ⚠️ 返回 false 而不是静默 return：调用方（open）要据此
-                // 放弃这次打开，否则会留下「引擎已开、但没人渲染」的坏状态——
-                // submitRatioTask 会被 submitTask 里的 !renderRunning 挡掉，
-                // ratiosReady 永远 false，enqueueRender 永远早退，
-                // 屏幕只剩灰占位块，且不崩不报错，最难排查。
-                if (Debug.ON) Debug.log("startRenderThread: 旧渲染线程仍未退出，拒绝再起（防双线程共用引擎）");
+        synchronized (taskLock) {
+            renderRunning = true;
+            if (renderThread != null) return true;
+            try {
+                renderThread = new Thread(this::renderLoop, "pdf-render");
+                renderThread.setPriority(Thread.NORM_PRIORITY - 1);
+                renderThread.start();
+                return true;
+            } catch (RuntimeException | OutOfMemoryError failure) {
+                renderThread = null;
+                renderRunning = false;
                 return false;
             }
         }
-        renderRunning = true;
-        renderThread = new Thread(this::renderLoop, "pdf-render");
-        renderThread.setPriority(Thread.NORM_PRIORITY - 1);
-        renderThread.start();
-        return true;
     }
-
-    /** 上一条渲染线程（join 超时后可能还活着），起新线程前要复核它 */
-    private volatile Thread lastDeadThread = null;
-
-    /**
-     * 停掉渲染线程。**必须在引擎已经关闭之后调用**。
-     *
-     * <p>先停循环，再 join；join 超时不代表可以放行，用 isAlive() 复核。
-     * 复核失败只记日志——此时引擎已经（或即将）在渲染线程上关掉，
-     * 绝不能在主线程补一次 close。
-     */
-    private void stopRenderThread() {
-        Thread t;
-        synchronized (taskLock) {
-            renderRunning = false;      // 与 submitTask 竞态，改在锁内
-            // ⚠️ 队列要清，但**必须留住那个「关引擎」任务**：
-            // closeEngineSafely 超时返回时它可能还没跑到，清掉它就等于
-            // 永久泄漏 native 文档 + mmap（nativeClose 再也无人调用）。
-            Runnable keep = pendingCloseTask;
-            tasks.clear();
-            if (keep != null) tasks.addLast(keep);
-            pageJobs.clear();
-            taskLock.notifyAll();
-        }
-        t = renderThread;
-        renderThread = null;
-        if (t == null) return;
-        lastDeadThread = t;            // 起新线程前要复核它是否真的退了
-        // ⚠️ 主线程只等很短一段（1.9.1 修）：见 MAIN_THREAD_CLOSE_WAIT_MS 的注释。
-        // join 超时**不是泄漏**——closeTask 在队列里，渲染线程处理完当前页就会跑它。
-        final boolean onMain = android.os.Looper.myLooper()
-                == android.os.Looper.getMainLooper();
-        try {
-            t.join(onMain ? MAIN_THREAD_CLOSE_WAIT_MS : BG_THREAD_CLOSE_WAIT_MS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-        if (t.isAlive()) {
-            if (Debug.ON) Debug.log("stopRenderThread: thread still alive after " + MAIN_THREAD_CLOSE_WAIT_MS + "ms");
-        }
-        // ⚠️⚠️ **这里绝对不能无条件清 pendingCloseTask**（1.8.5 修的坑，1.8.4 栽在这）。
-        //
-        // close() 的顺序是：
-        //     closeEngineSafely();   ← 超时，故意不清字段（留给后面的清理保护）
-        //     stopRenderThread();    ← 就是这个方法
-        //     ... 然后 close() 在自己的清理块里**再读一次** pendingCloseTask
-        //
-        // 1.8.3/1.8.4 两轮我都在 close() 里加了「留住它」的保护，但这个方法
-        // 结尾把字段置了 null → close() 读到的恒为 null → 那段保护成了死代码，
-        // 队列在 close() 里被清空、渲染线程醒来发现没活干就退出，
-        // closeTask 永远不执行 → nativeClose 不调用 → native 文档 + mmap 永久泄漏。
-        // 触发条件：单次渲染 > 约 6 秒（3s await + 3s join）。
-        //
-        // 现在字段只由 closeTask 自己执行完时清（见 closeEngineSafely），
-        // 这里不再插手——多一处清就多一次断链的机会。
-    }
-
-    /**
-     * 在**渲染线程上**关闭引擎并等它做完。
-     *
-     * <p>⚠️ 为什么不能直接在主线程 `engine.close()`：
-     * 两个引擎（hayro / PdfRenderer）都要求同一实例只能在同一线程使用。
-     * 渲染线程可能正在 native 里用那个句柄，主线程此时释放 = 把它脚下的内存拆掉，
-     * 直接 SIGSEGV（`panic = "abort"`，Java 层 catch 拦不住）。
-     *
-     * <p>做法：把 close 当成一个任务投进队列，用锁存器等它执行完。
-     * 队列是串行的，所以 close 一定排在所有在途渲染任务之后。
-     *
-     * <p>⚠️⚠️ **超时后不能就这么算了**——踩过的坑：
-     * 超时返回后紧接着的 {@link #stopRenderThread} 会 `tasks.clear()`，
-     * 把那个还没跑的 close 任务**一起抹掉**，于是 `nativeClose` 永不执行。
-     * 而 `RustEngine.close()` 是 `nativeClose` 的唯一调用点、也没有 finalize/Cleaner，
-     * 那个 `Box::leak` 出来的文档和 mmap 就是**真永久泄漏**（注释里写的
-     * "left to GC" 是错的：GC 管不到 native）。
-     *
-     * <h3>这条保命链有三个环节，缺一个就前功尽弃（三轮才修对）</h3>
-     * <ol>
-     *   <li>{@link #stopRenderThread} 清队列时留下它 —— 1.8.3 加了</li>
-     *   <li>{@link #close} 清队列时也留下它 —— 1.8.4 加了</li>
-     *   <li><b>清字段的时机</b> —— 1.8.5 才修：{@code stopRenderThread} 结尾
-     *       原本无条件 `pendingCloseTask = null`，而 close() 在它**之后**才读
-     *       这个字段 → 读到的恒为 null → 环节 2 成了死代码。
-     *       现在改成**只有 closeTask 真正执行完才清字段**（见 closeTask 内部）。</li>
-     * </ol>
-     * 再配合 {@code renderLoop} 的退出条件「停下来了且队列真的空了才退」，
-     * 保证这条任务一定会被执行。
-     */
-    private void closeEngineSafely() {
-        final PdfEngine e = engine;
-        engine = null;
-        if (e == null) return;
-
-        Thread t = renderThread;
-        if (t == null || !t.isAlive()) {
-            // 线程已经走了，不可能有人在用引擎
-            try { e.close(); } catch (Throwable ignored) { }
-            return;
-        }
-
-        final java.util.concurrent.CountDownLatch done =
-                new java.util.concurrent.CountDownLatch(1);
-        // ⚠️ 用数组持一份自身引用：lambda 里的 `this` 指的是外层 PdfView，
-        // 不能拿来跟字段里的 Runnable 比。这样任务执行完能认出「字段里还是我」，
-        // 才安全地清掉。
-        final Runnable[] selfRef = new Runnable[1];
-        final Runnable closeTask = () -> {
-            try { e.close(); } catch (Throwable ignored) { }
-            // ⚠️ 字段的清理放在这里——**只有任务真的跑完了才清**。
-            // 「谁执行完谁负责」：这样无论 stopRenderThread / close() 怎么清队列，
-            // 只要任务还没跑，字段就一直有效，保护链不断。
-            synchronized (taskLock) {
-                if (pendingCloseTask == selfRef[0]) pendingCloseTask = null;
-            }
-            done.countDown();
-        };
-        selfRef[0] = closeTask;
-        // ⚠️ 关键：先把它记到字段上，stopRenderThread 才知道
-        // 「队列里有个必须留下的任务」。千万别在超时分支把它清掉——
-        // 那正是我们要保命的那一条。
-        pendingCloseTask = closeTask;
-        synchronized (taskLock) {
-            tasks.clear();
-            pageJobs.clear();
-            tasks.addLast(closeTask);
-            taskLock.notifyAll();
-        }
-        boolean finished = false;
-        // ⚠️ 等待时长分两种（1.9.1 修「退出时主线程卡 6 秒」）：
-        // 主线程只等 200ms，绝不为了一次关引擎把 UI 卡住（真机上退出/返回
-        // 时若渲染线程正在渲一张长条页，3s await + 3s join 会直接卡成 ANR）。
-        // 超时**不代表泄漏**：closeTask 仍留在队列里，渲染线程跑完当前这页就会执行它
-        // （见下面 else 分支与 stopRenderThread 的保护）。
-        // 非主线程（理论上没有，留作兜底）才等满，保证确定性。
-        final boolean onMain = android.os.Looper.myLooper()
-                == android.os.Looper.getMainLooper();
-        final long waitMs = onMain ? MAIN_THREAD_CLOSE_WAIT_MS : BG_THREAD_CLOSE_WAIT_MS;
-        try {
-            finished = done.await(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS);
-        } catch (InterruptedException ie) {
-            Thread.currentThread().interrupt();
-        }
-        if (finished) {
-            // 关完了，不需要再保护
-            pendingCloseTask = null;
-        } else {
-            // 超时：渲染线程还在忙。**不清 pendingCloseTask**，
-            // 交给 stopRenderThread 把这条任务留在队列里；
-            // 当前那轮渲染一结束，它就会被执行，native 不会泄漏。
-            if (Debug.ON) Debug.log("closeEngineSafely: 3s 未完成，close 任务留队列等渲染线程收尾");
-        }
-    }
-
-    /** 队列里那个「关引擎」任务，stopRenderThread 清队列时要把它留下 */
-    private volatile Runnable pendingCloseTask = null;
 
     /** 提交控制类任务（只在渲染线程内执行，串行访问 renderer） */
     private void submitTask(Runnable r) {
@@ -2012,34 +1810,28 @@ public class PdfView extends View {
     }
 
     private void renderLoop() {
-        try { runRenderLoop(); }
-        finally { closePendingOpen(); } // Includes close during open, before UI delivery, and interruption.
-    }
-
-    private void runRenderLoop() {
         while (true) {
+            PdfEngine retired;
             Runnable task = null;
             int pageToRender = -1;
             int jobGen = 0;
             synchronized (taskLock) {
-                while (renderRunning && tasks.isEmpty() && pageJobs.isEmpty()) {
-                    try { taskLock.wait(300); } catch (InterruptedException e) { return; }
+                while (renderRunning && retiredEngines.isEmpty() && tasks.isEmpty() && pageJobs.isEmpty()) {
+                    // 关闭和切卷只用标志与队列通知。中断不能让持有 native 句柄的线程直接退出。
+                    try { taskLock.wait(); } catch (InterruptedException ignored) { }
                 }
-                // ⚠️ 退出条件不能只看 renderRunning：
-                // 停止时队列里可能还留着「关引擎」这个必须执行的任务
-                // （closeEngineSafely 超时后由 stopRenderThread 保留下来的）。
-                // 直接 return 会让 nativeClose 永不调用 → native 文档 + mmap 泄漏。
-                // 所以：停下来了、而且队列真的空了，才走。
-                if (!renderRunning && tasks.isEmpty()) return;
-
-                // 控制类任务优先（读比例、关引擎），它们必须跑完
-                task = tasks.pollFirst();
-                if (task == null && renderRunning) {
-                    RenderQueue.Job job = pageJobs.poll();
-                    if (job != null) {
-                        // 旧代际的任务直接丢——过路页不值得渲
-                        boolean allowed = !suppressRender || job.page == suppressAllowPage;
-                        if (job.gen == renderGen && allowed) {
+                retired = retiredEngines.pollFirst();
+                if (retired == null) {
+                    if (!renderRunning) {
+                        // 与 startRenderThread 原子交接。释放锁后本线程不再访问引擎或队列。
+                        renderThread = null;
+                        return;
+                    }
+                    task = tasks.pollFirst();
+                    if (task == null) {
+                        RenderQueue.Job job = pageJobs.poll();
+                        if (job != null && job.gen == renderGen
+                                && (!suppressRender || job.page == suppressAllowPage)) {
                             pageToRender = job.page;
                             jobGen = job.gen;
                         }
@@ -2047,7 +1839,9 @@ public class PdfView extends View {
                 }
             }
             try {
-                if (task != null) {
+                if (retired != null) {
+                    retired.close();
+                } else if (task != null) {
                     task.run();
                 } else if (pageToRender >= 0) {
                     runRenderJob(pageToRender, jobGen);
@@ -2073,11 +1867,15 @@ public class PdfView extends View {
     private void runRenderJob(int index, int gen) {
         if (!renderRunning) return;
         if (gen != renderGen) return;                     // 期间又跳转了，作废
-        if (cache != null && cache.get(index) != null) return;
+        LruCache<Integer, Bitmap> currentCache = cache;
+        if (currentCache != null && currentCache.get(index) != null) return;
         // 登记「正在渲」，避免在位图落地前的空窗期被重复排队。
         // ⚠️ 必须用 try/finally 兜底：下面任何一条提前 return（渲染失败、
         // 代际变了、线程要停了）都要把它摘掉，否则这一页会被永久卡住再也不渲。
-        synchronized (taskLock) { inFlight.add(index); }
+        synchronized (taskLock) {
+            if (!renderRunning || gen != renderGen) return;
+            inFlight.add(index);
+        }
         boolean handedOff = false;      // 是否已交给主线程（交给它之后由那个 post 负责摘）
         try {
             final boolean hadCrop = cropCache.containsKey(index);
@@ -2087,7 +1885,7 @@ public class PdfView extends View {
             //    像素少 6 倍却不更快。hayro 的耗时由**内容流解释**决定，
             //    跟分辨率基本无关。加预览只会白花 333ms 把全清推迟到 641ms。
             //    真正的加速手段只有：不渲用不上的页、把要看的页排在队首。
-            Bitmap bm = renderPageBitmap(index);
+            Bitmap bm = renderPageBitmap(index, gen);
             if (bm == null) return;
             if (!renderRunning) { bm.recycle(); return; }
             // 渲完了再复核一次代际：这期间用户可能已经划走了
@@ -2150,163 +1948,61 @@ public class PdfView extends View {
                         try { ready.recycle(); } catch (Throwable ignored) { }
                     }
                 } finally {
-                    synchronized (taskLock) { inFlight.remove(index); }
+                    synchronized (taskLock) { if (gen == renderGen) inFlight.remove(index); }
                 }
             });
         } finally {
             // 没能交出去（上面提前 return 了）就地摘掉
             if (!handedOff) {
-                synchronized (taskLock) { inFlight.remove(index); }
+                synchronized (taskLock) { if (gen == renderGen) inFlight.remove(index); }
             }
         }
     }
 
-    /** 读取所有页的真实宽高比（渲染线程内执行） */
-    /** 提交"读取真实页比例"任务（在渲染线程内访问 renderer） */
+    /** 比例属于整份文档。翻页只替换待定位位置，不能取消文档唯一的一次比例读取。 */
     private void submitRatioTask() {
-        // 引擎在打开时已把每页尺寸读好，这里只把它搬到视图的比例数组上。
-        // 不再有「先按兜底比例排一次版、真实比例后到」的竞态。
+        final int document = openSeq;
+        final PdfEngine opened = engine;
+        final int count = pageCount;
         submitTask(() -> {
-            PdfEngine e = engine;
-            if (e == null) return;
-            int n = pageCount;
-            // ⚠️ 捕获提交时的代际（1.9.8）：换文档后这个任务回投时
-            // pageCount / engine 都会是新书的，只判 `engine == null` 挡不住 ——
-            // 旧书的页比例会覆盖新书，导致排版全错（页高按错误比例算）。
-            final int genAtSubmit = renderGen;
-            final float[] ratios = new float[n];
-            boolean changed = false;
-            for (int i = 0; i < n; i++) {
+            float[] ratios = new float[count];
+            for (int i = 0; i < count; i++) {
+                if (document != openSeq) return;
                 try {
-                    ratios[i] = e.pageRatio(i);
-                } catch (Throwable t) {
-                    // 单页取不到比例就用占位值继续，**绝不能让它中断整个任务**：
-                    // 任务中断 = ratiosReady 永远 false = isPositionReady() 永远 false
-                    // = savePosition 每次都被挡，表现为「书能正常看，进度永远不存」
-                    //（BBC 那条 3608 秒还停在 1% 的记录就是这个形态，1.14.15 兜住）。
+                    ratios[i] = opened.pageRatio(i);
+                } catch (Throwable ignored) {
                     ratios[i] = DEFAULT_RATIO;
                 }
-                if (Math.abs(ratios[i] - DEFAULT_RATIO) > 0.01f) changed = true;
             }
-            if (!renderRunning) return;
-            final boolean needRelayout = changed;
             MAIN_HANDLER.post(() -> {
-                if (engine == null || pageCount == 0) return;
-                if (genAtSubmit != renderGen) return;    // 期间换过文档，这份比例作废
+                if (document != openSeq || engine != opened || count != pageCount) return;
                 pageRatios = ratios;
                 ratiosReady = true;
-                computeLayout();
-
-                // ⚠️ 顺序很重要：先用真实比例把「待恢复的位置」摆好，再决定 scrollY。
-                // 之前这里无条件把 scrollY 重置到「当前页顶部」——那会把恢复的位置
-                // 顶回页首，用户在第 3 屏退出、再进来会跳回第 1 屏（长条页差 5 屏）。
-                //
-                // ⚠️⚠️ **横向模式也必须恢复**。老代码这里写的是
-                // `if (pending != null && vertical && ...)`——横向模式
-                // vertical=false 直接跳过，而上一行的 `pendingRestore = null`
-                // 已经把待恢复位置清掉了，于是它被悄悄丢弃：
-                // 表现为「横向翻到第 50 页，退出再进回到第 1 页」，
-                // 而且日志里连 restore 那一行都不会出现，极难查。
-                float[] pending = pendingRestore;
-                pendingRestore = null;
-                if (pending != null) {
-                    int p = Math.max(0, Math.min(pageCount - 1, (int) pending[0]));
-                    current = p;
-                    if (vertical && pageTops != null && p < pageTops.length) {
-                        float h = Math.max(1f, pageHeights[p]);
-                        float r = Math.max(0f, Math.min(1f, pending[1]));
-                        scrollY = (pageTops[p] + h * r) * scale;
-                        clampScroll();
-                    }
-                    if (Debug.ON) Debug.log("restore: want page=" + p + " ratio=" + pending[1]
-                            + " vertical=" + vertical
-                            + (vertical && pageTops != null && p < pageTops.length
-                                ? " → top=" + pageTops[p] + " h=" + pageHeights[p]
-                                  + " scrollY=" + scrollY
-                                : " （横向模式：只设页码）"));
-                } else if (vertical && pageTops != null && current < pageTops.length) {
-                    scrollY = pageTops[current] * scale;
-                    clampScroll();
-                }
-
                 if (cache != null) cache.evictAll();
+                if (layoutReady) {
+                    computeLayout();
+                    applyPendingPosition();
+                }
                 invalidate();
-                enqueueRender(current, true);
-                if (listener != null) listener.onPageChanged(current, pageCount);
-                dumpPosition("afterRestore");
             });
         });
     }
 
-    /**
-     * 请求渲染某页。
-     *
-     * <p>关键点（踩过坑）：
-     * - **已在队列里也要重新排队**：只更新它的「距离」，让它按最新位置重新排序。
-     *   老代码在这里直接 `return`，导致拖进度条时停下的那一页虽然被标成
-     *   priority，却仍留在队尾——前面二十几页渲完才轮到它，就是你看到的
-     *   「拖完黑屏、要等一会」。
-     * - **带上代际**：队列里的任务在真正执行前会复核代际，
-     *   这期间用户跳走了就直接丢弃，不做无用功。
-     *
-     * @param priority 当前页（离视口最近），会排到最前
-     */
-    /**
-     * 渲染线程看门狗（1.14.12 / P2）。
-     *
-     * <h3>为什么需要</h3>
-     * {@code renderLoop} 的 {@code catch (Throwable ignored)} 会吞掉任务级异常
-     * 继续循环，这是对的。但**线程整个退出**是另一回事：
-     * <ul>
-     *   <li>{@code taskLock.wait()} 抛 {@code InterruptedException} 时直接 {@code return}；</li>
-     *   <li>循环体外的 {@code Error}（如 StackOverflowError）也会让它退出。</li>
-     * </ul>
-     * 这时 {@code renderRunning} 仍是 true、{@code renderThread} 仍非 null，
-     * 于是 {@code enqueueRender} 一路放行、任务堆进队列，**却再也没人消费**——
-     * 表现为「翻页后一直是灰块，不崩也不报错」。
-     *
-     * <h3>做法</h3>
-     * 在 {@code enqueueRender}（每帧都走）里做一次很便宜的存活检查，
-     * 用时间戳节流到最多每秒一次。发现线程死了就**尝试起一条新的**
-     * （复用 {@link #startRenderThread()}，它自带防双线程保护），
-     * 起不来再明确报错给宿主，不静默。
-     *
-     * @return true = 渲染线程可用（或已成功重启）
-     */
-    private boolean ensureRenderThreadAlive() {
-        if (!renderRunning) return false;
-        Thread t = renderThread;
-        if (t == null) return false;
-        if (t.isAlive()) return true;
-
-        // 节流：最多每秒检查/重启一次，避免每帧都试
-        long now = android.os.SystemClock.uptimeMillis();
-        if (now - lastWatchdogMs < 1000L) return false;
-        lastWatchdogMs = now;
-
-        if (Debug.ON) Debug.log("watchdog: 渲染线程已死（renderRunning 仍为 true），尝试重启");
-        // 先把坏状态收干净：startRenderThread 要求 renderThread == null
-        synchronized (taskLock) {
-            renderRunning = false;
-            taskLock.notifyAll();
+    /** 首次布局和比例回调可能按任意顺序到达。等两者就绪再消费最后一次跳转。 */
+    private void applyPendingPosition() {
+        if (!isPositionReady()) return;
+        float[] pending = pendingRestore;
+        pendingRestore = null;
+        if (pending != null) current = Math.max(0, Math.min(pageCount - 1, (int) pending[0]));
+        if (vertical) {
+            float ratio = pending == null ? 0f : pending[1];
+            scrollY = (pageTops[current] + Math.max(1f, pageHeights[current]) * ratio) * scale;
+            clampScroll();
         }
-        renderThread = null;
-        lastDeadThread = t;
-        if (!startRenderThread()) {
-            if (Debug.ON) Debug.log("watchdog: 重启失败");
-            Listener l = listener;
-            if (l != null) {
-                // 明确告知，不留「永远灰块」的哑状态
-                MAIN_HANDLER.post(() -> l.onError("渲染线程已停止，请退出重进这本 PDF"));
-            }
-            return false;
-        }
-        if (Debug.ON) Debug.log("watchdog: 已重启渲染线程");
-        return true;
+        enqueueRender(current, true);
+        if (listener != null) listener.onPageChanged(current, pageCount);
+        dumpPosition("afterRestore");
     }
-
-    /** 上次看门狗检查时间（节流用，1.14.12 / P2） */
-    private long lastWatchdogMs = 0L;
 
     /** 渲染循环里任务的异常累计次数（1.14.12 / C5，仅诊断用） */
     private volatile int renderErrorCount = 0;
@@ -2319,9 +2015,6 @@ public class PdfView extends View {
         if (c != null && c.get(index) != null) return;
         // 拖动定位期间只放行「用户停下来的那一页」，其余过路页不排
         if (suppressRender && index != suppressAllowPage) return;
-        // P2：线程若已死，先尝试救活；救不活就别再往队列里堆任务
-        if (!ensureRenderThreadAlive()) return;
-
         synchronized (taskLock) {
             if (failedPages.contains(index) || inFlight.contains(index)) return;
             if (Debug.ON) Debug.log("enqueue 第 " + (index + 1) + " 页 pri=" + priority
@@ -2340,6 +2033,7 @@ public class PdfView extends View {
     private void beginJump() {
         synchronized (taskLock) {
             renderGen++;
+            inFlight.clear();
             pageJobs.clear();
         }
     }
@@ -2424,12 +2118,12 @@ public class PdfView extends View {
     }
 
     /** 在渲染线程内渲染一页位图 */
-    private Bitmap renderPageBitmap(int index) {
+    private Bitmap renderPageBitmap(int index, int gen) {
         final PdfEngine e = engine;
         if (e == null) return null;
 
-        float ratio = pageRatios != null && index < pageRatios.length
-                ? pageRatios[index] : DEFAULT_RATIO;
+        float[] ratios = pageRatios;
+        float ratio = ratios != null && index < ratios.length ? ratios[index] : DEFAULT_RATIO;
         if (!(ratio > 0.05f)) ratio = DEFAULT_RATIO;
 
         int vw = Math.max(getWidth(), 1);
@@ -2500,7 +2194,8 @@ public class PdfView extends View {
         } catch (OutOfMemoryError err) {
             if (Debug.ON) Debug.log("renderPage " + index + " OOM at " + bw + "x" + bh + ", shrinking");
             Debug.flush();          // OOM 之后随时可能被杀，这条必须落盘
-            if (cache != null) cache.evictAll();
+            LruCache<Integer, Bitmap> currentCache = cache;
+            if (currentCache != null) currentCache.evictAll();
             try {
                 bm = Bitmap.createBitmap(Math.max(1, bw / 2), Math.max(1, bh / 2),
                         Bitmap.Config.ARGB_8888);
@@ -2511,7 +2206,7 @@ public class PdfView extends View {
                 Debug.flush();
                 // 连续两次 OOM：这一页在当前缩放档下就是渲不出来。
                 // 记进失败名单，否则 onDraw 每帧都会再试一遍（见 failedPages）。
-                markRenderFailed(index);
+                markRenderFailed(index, gen);
                 return null;
             }
         }
@@ -2537,7 +2232,7 @@ public class PdfView extends View {
             // 引擎明确说这页渲不了（PDF 损坏 / 解码失败）：记进名单。
             // 不记的话，用户每一次滚动、每一次重绘都会让这页重跑一遍完整渲染
             // —— 而它注定失败。
-            markRenderFailed(index);
+            markRenderFailed(index, gen);
             return null;
         }
 
@@ -2556,7 +2251,9 @@ public class PdfView extends View {
                         || old.left != r.left || old.top != r.top
                         || old.right != r.right || old.bottom != r.bottom;
                 if (changed) {
-                    cropCache.put(index, r);
+                    synchronized (taskLock) {
+                        if (gen == renderGen && autoCrop) cropCache.put(index, r);
+                    }
                     if (Debug.ON) Debug.log("autoCrop page " + index + " -> " + r.width() + "x" + r.height());
                 }
                 // ⚠️⚠️ **不再复制位图**（1.14.11 / M3）。
@@ -2584,6 +2281,7 @@ public class PdfView extends View {
             initCache();
             computeLayout();
             layoutReady = true;
+            applyPendingPosition();
         }
 
         // ⚠️⚠️ 兜底：保证 cache 一定建过（1.9.2 修的严重 bug）。

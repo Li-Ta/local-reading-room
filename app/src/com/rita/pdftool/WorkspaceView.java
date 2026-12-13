@@ -97,7 +97,10 @@ final class WorkspaceView extends LinearLayout {
             np.setMargins(side, 0, side, dp(10));
             body.addView(nav, np);
             // 液态玻璃模式：底栏悬浮在内容层上方，API 33+ 为背后内容开启真实透镜折射
-            nav.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> updateNavBackdropLens());
+            nav.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                syncLiquidBottomPadding();
+                updateNavBackdropLens();
+            });
             nav.setOnApplyWindowInsetsListener((v, insets) -> {
                 int l = insets.getSystemWindowInsetLeft();
                 int r = insets.getSystemWindowInsetRight();
@@ -184,13 +187,15 @@ final class WorkspaceView extends LinearLayout {
 
     private void syncLiquidBottomPadding() {
         if (!liquid) return;
-        int inset = nav.getVisibility() == VISIBLE ? navSafeBottom + dp(88) : 0;
+        int clearance = navSafeBottom + Math.max(dp(88), nav.getHeight() + dp(18));
+        // Each shelf already includes the standard navigation inset in its scroll padding.
+        int inset = nav.getVisibility() == VISIBLE ? Math.max(0, clearance - Glass.navInsetPx(host)) : 0;
         if (legacy.getPaddingBottom() != inset) {
             legacy.setClipToPadding(false);
             legacy.setPadding(legacy.getPaddingLeft(), legacy.getPaddingTop(), legacy.getPaddingRight(), inset);
         }
         if (stack != null) {
-            int target = navSafeBottom + dp(96);
+            int target = clearance + dp(8);
             if (stack.getPaddingBottom() != target) {
                 stack.setPaddingRelative(dp(20), dp(6), dp(20), target);
             }

@@ -28,6 +28,7 @@ final class VideoPlayback {
 
     interface Listener {
         void onTitle(VideoPlayback session, String name);
+        void onWaitingForPlay(VideoPlayback session);
         void onState(VideoPlayback session, State state);
         void onAspect(VideoPlayback session, double aspect);
         void onEnd(VideoPlayback session);
@@ -78,7 +79,7 @@ final class VideoPlayback {
     private android.media.MediaPlayer platform;
     private MediaPlayer player;
     private LibVLC vlc;
-    private boolean ready, ended, fastPath;
+    private boolean ready, ended, fastPath, waitingForPlay;
     private boolean trackDirty = true;
     private List<Track> audio = Collections.emptyList(), subtitles = Collections.emptyList();
     private int selectedAudio = -1, selectedSubtitle = -1;
@@ -157,7 +158,7 @@ final class VideoPlayback {
                 try { openPlatform(); }
                 catch (IOException | RuntimeException e) { fallback(); }
             } else openVlc();
-            if (!cancelled) EngineThread.IO.post(tick);
+            if (!cancelled && !waitingForPlay) EngineThread.IO.post(tick);
         } catch (SecurityException e) { fail(Failure.PERMISSION, e); }
         catch (FileNotFoundException e) { fail(Failure.MISSING, e); }
         catch (RuntimeException | LinkageError e) { fail(Failure.DECODE, e); }
@@ -283,7 +284,13 @@ final class VideoPlayback {
             media.setHWDecoderEnabled(true, false);
             mp.setMedia(media);
         } finally { media.release(); }
-        if (!cancelled) mp.play();
+        // LibVLC starts output as soon as play() is called. Waiting for a video track
+        // before pausing can leak sound, particularly if the file has no video track.
+        if (cancelled) return;
+        if (!wantsPlay) {
+            waitingForPlay = true;
+            emit(() -> listener.onWaitingForPlay(this));
+        } else mp.play();
     }
 
     private void emitAspect(int w, int h, int sarN, int sarD) {
@@ -293,14 +300,14 @@ final class VideoPlayback {
     }
 
     private void sample() {
-        if (cancelled) return;
+        if (cancelled || waitingForPlay) return;
         try {
             if (!ready && player != null && player.isPlaying() && player.getVideoTracksCount() > 0
                     && (lastPosition == 0 || player.isSeekable() || player.getTime() >= 800)) becomeReady();
             if (!ready && fastPath && SystemClock.uptimeMillis() - openedAt > 3500) fallback();
             if (ready && !ended) publish();
         } catch (RuntimeException | LinkageError e) { fail(Failure.DECODE, e); }
-        boolean needPoll = !ready || (!ended && (wantsPlay || seekTarget >= 0));
+        boolean needPoll = !waitingForPlay && (!ready || (!ended && (wantsPlay || seekTarget >= 0)));
         if (!cancelled && needPoll && (platform != null || player != null)) {
             EngineThread.IO.postDelayed(tick, VideoSeek.pollDelayMs(ready, seekTarget >= 0));
         }
@@ -308,7 +315,7 @@ final class VideoPlayback {
 
     private void scheduleTick() {
         EngineThread.IO.removeCallbacks(tick);
-        boolean needPoll = !ready || (!ended && (wantsPlay || seekTarget >= 0));
+        boolean needPoll = !waitingForPlay && (!ready || (!ended && (wantsPlay || seekTarget >= 0)));
         if (!cancelled && needPoll && (platform != null || player != null)) {
             EngineThread.IO.postDelayed(tick, VideoSeek.pollDelayMs(ready, seekTarget >= 0));
         }
@@ -387,7 +394,11 @@ final class VideoPlayback {
     void play(boolean value) {
         wantsPlay = value;
         post(() -> {
-            if (ready && !ended) {
+            if (waitingForPlay && wantsPlay && player != null) {
+                waitingForPlay = false;
+                player.play();
+                wakeTick();
+            } else if (ready && !ended) {
                 applyPlayback();
                 publish();
                 if (wantsPlay) wakeTick();

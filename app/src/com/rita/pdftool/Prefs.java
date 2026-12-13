@@ -20,8 +20,8 @@ public class Prefs {
      * 「恢复默认设置」不该把它清掉；「清空阅读记录」会清。
      */
     private static final String KEY_PROGRESS_INDEX = "pgidx";
-    /** 索引条数上限：超出从最老的丢，只服务备份导出，不保留无限历史 */
-    private static final int PROGRESS_INDEX_MAX = 500;
+    // 旧版 pgidx 只保留 500 条。新记录按散列单独保存原路径，翻页不用重写整张索引。
+    private static final String PATH_PREFIX = "pgpath_";
     private static SharedPreferences sp;
     /** Application Context（init 时存下），给需要「本应用私有目录」判定的地方用 */
     private static Context app;
@@ -612,7 +612,7 @@ public class Prefs {
         long cur = getReadSeconds(path);
         // 单次上限 12 小时，防止计时器异常导致数字飞掉
         long next = cur + Math.min(sec, 12 * 3600L);
-        sp.edit().putLong("rt_" + keyOf(path), next).apply();
+        indexedEdit(path).putLong("rt_" + keyOf(path), next).apply();
     }
 
     /** 格式化成「1 小时 23 分」/「45 分钟」 */
@@ -647,7 +647,7 @@ public class Prefs {
 
     public static void setOpenTime(String path, long t) {
         if (path == null) return;
-        sp.edit().putLong("ot_" + keyOf(path), t).apply();
+        indexedEdit(path).putLong("ot_" + keyOf(path), t).apply();
     }
 
     // ---------- 「新」角标（1.22.0） ----------
@@ -666,7 +666,7 @@ public class Prefs {
     /** 打开成功即标记已读；重复标记直接短路，不产生写盘 */
     public static void markRead(String path) {
         if (path == null || isRead(path)) return;
-        sp.edit().putBoolean("read_" + keyOf(path), true).apply();
+        indexedEdit(path).putBoolean("read_" + keyOf(path), true).apply();
         // 递增进度版本计数：漫画页 refreshIfStale() 靠 progressVersion()
         // 判断「我画出去的状态过期了没」，已读状态变化也要触发重画
         //（角标当场消失依赖这条链路）。
@@ -1123,7 +1123,7 @@ public class Prefs {
             // 更老的格式：只存了页码
             int old = sp.getInt("pg_" + path.hashCode(), -1);
             if (old >= 0) {
-                if (migrate) sp.edit().remove("pg_" + path.hashCode())
+                if (migrate) indexedEdit(path).remove("pg_" + path.hashCode())
                         .putString("pg2_" + keyOf(path), old + ",0,0").apply();
                 return new Progress(old, 0);
             }
@@ -1180,42 +1180,79 @@ public class Prefs {
     }
 
     private static void indexProgress(SharedPreferences.Editor e, String path) {
-        String idx = progressIndexOf(path);
-        if (idx != null) e.putString(KEY_PROGRESS_INDEX, idx);
+        String key = PATH_PREFIX + keyOf(path);
+        if (!sp.contains(key)) e.putString(key, path);
     }
 
-    /**
-     * 把 path 追加进进度索引，返回新的索引串；已经在里面则返回 {@code null}。
-     *
-     * <p>每次翻页都会调一次（savePosition），所以先做「已在索引」的短路；
-     * 索引 500 条封顶，超了从最老的开始丢——它只服务备份导出，
-     * 不值得为它保留无限历史。
-     */
-    private static final Object PGIDX_CACHE_LOCK = new Object();
-    private static String pgIdxCacheRaw;
-    private static java.util.LinkedHashSet<String> pgIdxCacheSet;
+    private static SharedPreferences.Editor indexedEdit(String path) {
+        SharedPreferences.Editor e = sp.edit();
+        indexProgress(e, path);
+        return e;
+    }
 
-    private static String progressIndexOf(String path) {
-        String raw = getProgressIndexRaw();
-        synchronized (PGIDX_CACHE_LOCK) {
-            if (pgIdxCacheSet == null || !raw.equals(pgIdxCacheRaw)) {
-                pgIdxCacheRaw = raw;
-                pgIdxCacheSet = new java.util.LinkedHashSet<>(splitPathList(raw));
+    private static Set<String> indexedPaths(java.util.Map<String, ?> data) {
+        Set<String> paths = new java.util.LinkedHashSet<>(splitPathList((String) data.get(KEY_PROGRESS_INDEX)));
+        for (java.util.Map.Entry<String, ?> entry : data.entrySet()) {
+            if (entry.getKey().startsWith(PATH_PREFIX) && entry.getValue() instanceof String) {
+                paths.add((String) entry.getValue());
             }
-            if (pgIdxCacheSet.contains(path)) return null;
-            java.util.List<String> list = new java.util.ArrayList<>(pgIdxCacheSet);
-            list.add(path);
-            while (list.size() > PROGRESS_INDEX_MAX) list.remove(0);
-            String joined = joinPathList(list);
-            pgIdxCacheRaw = joined;
-            pgIdxCacheSet = new java.util.LinkedHashSet<>(list);
-            return joined;
         }
+        return paths;
     }
 
-    /** 有进度记录的路径索引（只用于备份导出，见 {@link #setProgress}） */
+    /** 同时识别旧版路径列表和按书索引。 */
     public static String getProgressIndexRaw() {
-        return sp.getString(KEY_PROGRESS_INDEX, "");
+        return joinPathList(new ArrayList<>(indexedPaths(sp.getAll())));
+    }
+
+    private static final String[] HISTORY_PREFIXES = {"pg2_", "read_", "rt_", "ot_", K_NOVEL_CH, K_NOVEL_BOOK};
+
+    private static Set<String> unindexedHistory(java.util.Map<String, ?> data) {
+        Set<String> hashes = new java.util.HashSet<>();
+        for (String key : data.keySet()) {
+            for (String prefix : HISTORY_PREFIXES) {
+                if (key.startsWith(prefix)) {
+                    String hash = key.substring(prefix.length());
+                    if (!data.containsKey(PATH_PREFIX + hash)) hashes.add(hash);
+                    break;
+                }
+            }
+        }
+        return hashes;
+    }
+
+    /** 只补回有历史的书。按完整路径校验散列，不靠文件名猜测旧记录的归属。 */
+    static void recoverLibraryPaths(java.util.Collection<File> files) {
+        if (files == null || files.isEmpty()) return;
+        Set<String> missing = unindexedHistory(sp.getAll());
+        if (missing.isEmpty()) return;
+        SharedPreferences.Editor edit = sp.edit();
+        boolean changed = false;
+        for (File file : files) {
+            if (file == null) continue;
+            String path = file.getAbsolutePath();
+            String hash = keyOf(path);
+            if (!missing.remove(hash)) continue;
+            edit.putString(PATH_PREFIX + hash, path);
+            changed = true;
+            if (missing.isEmpty()) break;
+        }
+        if (changed) edit.apply();
+    }
+
+    /** 单本和整套共用完成标记，同时清掉「新」角标。 */
+    static void markPdfsFinished(List<File> books) {
+        SharedPreferences.Editor edit = sp.edit();
+        for (File file : books) {
+            String path = file.getAbsolutePath();
+            Progress old = getProgress(path);
+            int total = old != null && old.total > 0 ? old.total : 1;
+            writeProgress(edit, path, total - 1, total, 0f);
+            indexProgress(edit, path);
+            edit.putBoolean("read_" + keyOf(path), true);
+        }
+        edit.apply();
+        progressSeq++;
     }
 
     /**
@@ -1240,6 +1277,22 @@ public class Prefs {
         progressSeq++;
     }
 
+    /** 失败的条目保留记录。最近列表以操作完成时的值为准，仅提交一次。 */
+    static void clearDeletedProgress(int scope, Set<String> removed) {
+        if (removed.isEmpty()) return;
+        SharedPreferences.Editor edit = sp.edit();
+        for (String path : removed) {
+            String hash = keyOf(path);
+            edit.remove("pg2_" + hash).remove("pg_" + path.hashCode())
+                    .remove(K_NOVEL_CH + hash).remove(K_NOVEL_BOOK + hash).remove("read_" + hash);
+        }
+        String recent = scope == SCOPE_NOVEL ? "novel_recent" : scope == SCOPE_COMIC ? "comic_recent" : "recent";
+        List<String> list = splitPathList(sp.getString(recent, ""));
+        if (list.removeAll(removed)) edit.putString(recent, joinPathList(list));
+        edit.apply();
+        progressSeq++;
+    }
+
     /** 清空 PDF、漫画和小说的最近列表、阅读进度与统计，保留收藏和原文件。 */
     public static void clearAllProgress() {
         SharedPreferences.Editor e = sp.edit().remove("recent").remove("comic_recent").remove("novel_recent");
@@ -1253,7 +1306,7 @@ public class Prefs {
             //
             // read_ 也算阅读痕迹（1.22.0）：已读标记不清的话，「清空阅读记录」
             // 之后所有书的「新」角标不会再出现——语义上就是错的。
-            if (k.startsWith("pg2_") || k.startsWith("pg_")
+            if (k.startsWith(PATH_PREFIX) || k.startsWith("pg2_") || k.startsWith("pg_")
                     || k.startsWith("ot_") || k.startsWith("rt_")
                     || (k.startsWith(K_VERT) || k.startsWith(K_COMIC_RTL)) || k.startsWith(K_BRIGHT)
                     || k.startsWith(K_NOVEL_CH) || k.startsWith(K_NOVEL_BOOK)
@@ -1267,102 +1320,66 @@ public class Prefs {
         progressSeq++;
     }
 
-    /**
-     * 清理「已经不存在」的文档留下的按书记录（1.14.11 / L2）。
-     *
-     * <h3>为什么需要</h3>
-     * `pg2_` / `ot_` / `rt_` / `vert_` / `br_` / `bm_` 都是**按书一个键**，
-     * 用户删掉一本 PDF 之后，这些键**永远不会被回收**——
-     * 删书不是「清空阅读记录」，走不到 clearAllProgress。
-     *
-     * 多年积累下来 SharedPreferences 会无界增长，而它是**整份读进内存**的
-     * （首次 getSharedPreferences 就全部解析），冷启动成本会慢慢爬上来。
-     *
-     * <h3>怎么判断「无主」</h3>
-     * 键里存的是路径的 SHA-256 前 8 字节（见 {@link #keyOf}），**不可逆**。
-     * 所以不能反查路径，只能反过来：把当前所有合法路径（最近列表 / 进度索引）
-     * 各算一遍 key，凡是按书键里的 key 不在这份集合里，就认为它的文档没了。
-     *
-     * ⚠️ 这套判据的**固有局限**（必须说清，免得当成精确清理）：
-     * <ul>
-     *   <li>一本书若不在最近、也不在进度索引里，但**文件还在**，
-     *       它的按书记录会被当作无主清掉（影响仅是「下次打开不记得上次的模式」）；</li>
-     *   <li>「最近」列表有数量上限（默认 50/200），更早的书即使文件还在，
-     *       也可能被清。这两条都是「宁可少留一点，别让键无限增长」的取舍。</li>
-     * </ul>
-     * 所以它**只放在设置里手动触发**，不在启动时自动跑。
-     *
-     * @return 清掉的键数量（0 = 没有可清的）
-     */
+    /** 只有路径已知且能列出其父目录，才可能确认一本书已被删除。 */
     public static int pruneOrphanDocKeys() {
-        return pruneOrphanDocKeys((java.util.Collection<String>) null);
+        return pruneOrphanDocKeys(null);
     }
 
     public static int pruneOrphanDocKeys(java.util.Collection<String> extraAlivePaths) {
-        // 1) 收集「还活着的 key」：覆盖三类最近、三类收藏、调用方传入的首页固定项及文件仍在的进度索引
-        java.util.Set<String> alive = new java.util.HashSet<>();
-        java.util.Set<String> aliveLegacyHash = new java.util.HashSet<>();
-        java.util.List<String> alwaysAlive = new java.util.ArrayList<>();
-        alwaysAlive.addAll(splitPathList(getRecentRaw()));
-        alwaysAlive.addAll(splitPathList(getComicRecentRaw()));
-        alwaysAlive.addAll(splitPathList(getNovelRecentRaw()));
+        if (app != null && !Util.hasAllFiles(app)) return 0;
+        int version = progressSeq;
+        Set<String> keep = new java.util.HashSet<>();
+        keep.addAll(splitPathList(getRecentRaw()));
+        keep.addAll(splitPathList(getComicRecentRaw()));
+        keep.addAll(splitPathList(getNovelRecentRaw()));
         for (int scope = SCOPE_PDF; scope <= SCOPE_NOVEL; scope++) {
-            alwaysAlive.addAll(getFavList(scope));
+            keep.addAll(getFavList(scope));
+            keep.add(resumePin(scope));
         }
-        if (extraAlivePaths != null) {
-            for (String p : extraAlivePaths) {
-                if (p != null && !p.isEmpty()) alwaysAlive.add(p);
-            }
-        }
-        for (String p : alwaysAlive) {
-            alive.add(keyOf(p));
-            aliveLegacyHash.add(Integer.toString(p.hashCode()));
-        }
-        for (String p : splitPathList(getProgressIndexRaw())) {
-            if (new java.io.File(p).exists()) {
-                alive.add(keyOf(p));
-                aliveLegacyHash.add(Integer.toString(p.hashCode()));
-            }
-        }
+        if (extraAlivePaths != null) keep.addAll(extraAlivePaths);
 
-        // 2) 扫全部键，按书键里 key 不在 alive 的删掉
-        SharedPreferences.Editor e = sp.edit();
+        java.util.Map<String, ?> data = sp.getAll();
+        Set<String> gone = new java.util.HashSet<>();
+        // 同一目录下大量文件被移动时，也只枚举一次目录。
+        java.util.Map<File, Set<String>> listings = new java.util.HashMap<>();
+        for (String path : indexedPaths(data)) {
+            if (keep.contains(path)) continue;
+            File file = new File(path);
+            File parent = file.getParentFile();
+            try {
+                if (parent == null || file.exists() || !parent.isDirectory() || !parent.canRead()) continue;
+                if (!listings.containsKey(parent)) {
+                    String[] names = parent.list();
+                    listings.put(parent, names == null ? null : new java.util.HashSet<>(java.util.Arrays.asList(names)));
+                }
+                Set<String> names = listings.get(parent);
+                if (names != null && !names.contains(file.getName()) && !file.exists()) gone.add(path);
+            } catch (SecurityException ignored) { /* 无法验证时保留 */ }
+        }
+        if (gone.isEmpty() || version != progressSeq || (app != null && !Util.hasAllFiles(app))) return 0;
+
+        SharedPreferences.Editor edit = sp.edit();
         int removed = 0;
-        for (String k : sp.getAll().keySet()) {
-            boolean legacyPg = k.startsWith("pg_");
-            String suffix = null;
-            if (legacyPg || k.startsWith("pg2_") || k.startsWith("ot_")
-                    || k.startsWith("rt_") || (k.startsWith(K_VERT) || k.startsWith(K_COMIC_RTL))
-                    || k.startsWith(K_BRIGHT) || k.startsWith(K_NOVEL_CH) || k.startsWith(K_NOVEL_BOOK)
-                    || k.startsWith("read_")) {
-                int us = k.indexOf('_');
-                if (us > 0 && us + 1 < k.length()) suffix = k.substring(us + 1);
+        for (String path : gone) {
+            String hash = keyOf(path);
+            for (String prefix : HISTORY_PREFIXES) {
+                if (data.containsKey(prefix + hash)) { edit.remove(prefix + hash); removed++; }
             }
-            if (suffix == null) continue;
-            boolean keep = legacyPg ? aliveLegacyHash.contains(suffix) : alive.contains(suffix);
-            if (!keep) {
-                e.remove(k);
-                removed++;
+            for (String prefix : new String[]{K_VERT, K_COMIC_RTL, K_BRIGHT}) {
+                if (data.containsKey(prefix + hash)) { edit.remove(prefix + hash); removed++; }
             }
+            // 更老的 pg_ 键只存 32 位哈希，不能确认属于这本书，保留到下次读取时迁移。
+            edit.remove(PATH_PREFIX + hash);
         }
-        if (removed > 0) {
-            e.apply();
-            pruneProgressIndex(alive);
-        }
+        List<String> old = splitPathList((String) data.get(KEY_PROGRESS_INDEX));
+        if (old.removeAll(gone)) edit.putString(KEY_PROGRESS_INDEX, joinPathList(old));
+        if (version != progressSeq) return 0;
+        edit.apply();
+        progressSeq++;
         return removed;
     }
 
-    /** 按「还活着的 key」过滤进度索引，有变化才写盘 */
-    private static void pruneProgressIndex(java.util.Set<String> alive) {
-        java.util.List<String> list = splitPathList(getProgressIndexRaw());
-        java.util.List<String> keep = new java.util.ArrayList<>();
-        for (String p : list) if (alive.contains(keyOf(p))) keep.add(p);
-        if (keep.size() != list.size()) {
-            sp.edit().putString(KEY_PROGRESS_INDEX, joinPathList(keep)).apply();
-        }
-    }
-
-        // ============================================================
+    // ============================================================
     //  恢复默认设置（1.13.5）
     // ============================================================
 
@@ -1490,8 +1507,15 @@ public class Prefs {
         known.addAll(b.recent);
         known.addAll(b.comicRecent);
         known.addAll(b.novelRecent);
-        known.addAll(splitPathList(getProgressIndexRaw()));
+        java.util.Map<String, ?> data = sp.getAll();
+        known.addAll(indexedPaths(data));
+        for (int scope = SCOPE_PDF; scope <= SCOPE_NOVEL; scope++) {
+            String pin = resumePin(scope);
+            if (!pin.isEmpty()) known.add(pin);
+        }
+        Set<String> unresolved = unindexedHistory(data);
         for (String path : known) {
+            unresolved.remove(keyOf(path));
             if (isTransientPath(path)) continue;
             Progress p = getProgress(path);
             NovelPosition novel = Util.isNovelName(path) ? getNovelPosition(path) : null;
@@ -1501,6 +1525,7 @@ public class Prefs {
                 b.progresses.add(new BackupFormat.BackupProgress(path, p, rt, ot, novel, opened));
             }
         }
+        b.unresolvedRecords = unresolved.size();
         return b;
     }
 
@@ -1508,49 +1533,17 @@ public class Prefs {
         for (String path : splitPathList(raw)) if (!isTransientPath(path)) into.add(path);
     }
 
-    /**
-     * 是不是「换机后注定作废」的临时路径。
-     *
-     * <p>用系统文件选择器打开 PDF 时会被拷进应用自己的 cache
-     * （{@code /data/user/0/<包名>/cache/doc_xxxx.pdf}），那份记录指向的东西
-     * 早晚会被 {@code purgeStaleCacheCopies} 清掉。把它写进备份，
-     * 换台手机导入只会多出一条点不开的僵尸条目——所以导出时直接滤掉。
-     *
-     * <p>同一本书的「缓存副本」路径被滤掉后，它真正的原文件仍会出现在最近列表里。
-     *
-     * <p>🔴 1.13.2 修：判据原来是 {@code p.contains("/cache/")}，太宽了。
-     * 用户完全可以有 {@code /sdcard/Download/cache/xxx.pdf} 这种**合法**目录
-     * （国内不少 App 的缓存目录就叫 cache，用户随手把它当书库也很正常）。
-     * 那些书在导出时会被静默丢掉、导入时再丢一次，而用户完全不知道。
-     *
-     * <p>现在改成两层：① 只认**本应用**的私有 cache 目录前缀（{@code getCacheDir()}）；
-     * ② 或者文件名是本应用自己拷出来的 {@code doc_<16hex>.pdf} 命名
-     * （跟 {@code Util.isCacheCopyName} 一套判据，跨版本迁移时带过来的旧副本也能认出来）。
-     */
+    /** 私有目录和副本名同时匹配，外部目录内的同名原件仍可收藏、备份和接卷。 */
     static boolean isTransientPath(String p) {
         if (p == null || p.isEmpty()) return false;
-        try {
-            java.io.File cacheDir = Prefs.app.getCacheDir();
-            if (cacheDir != null) {
-                String prefix = cacheDir.getAbsolutePath();
-                if (p.equals(prefix) || p.startsWith(prefix + java.io.File.separator)) return true;
-            }
-        } catch (Throwable ignored) {
-            // 拿不到 cacheDir（进程早期/异常）就退到文件名判据，不影响主流程
-        }
-        int slash = p.lastIndexOf('/');
-        return slash >= 0 && Util.isCacheCopyName(p.substring(slash + 1));
+        File file = new File(p);
+        if (!Util.isCacheCopyName(file.getName())) return false;
+        File cache = null;
+        try { if (app != null) cache = app.getCacheDir(); }
+        catch (RuntimeException ignored) { }
+        return Util.isPrivateCopy(file, cache);
     }
 
-    /**
-     * 解析备份 JSON。
-     *
-     * <p>用系统自带的 {@code org.json}（Android 里一直都在，不算新依赖），
-     * 手写解析器要吃 diff 的坑太多。
-     *
-     * @throws Exception 格式不对/版本过高/不是本软件的备份
-     */
-    private static final int MAX_BACKUP_ENTRIES = 5000;
     private static final int MAX_BACKUP_PATH_LEN = 4096;
 
     private static boolean validBackupPath(String path) {
@@ -1580,8 +1573,7 @@ public class Prefs {
         }
         org.json.JSONArray ps = o.optJSONArray("progress");
         if (ps != null) {
-            int limit = Math.min(ps.length(), MAX_BACKUP_ENTRIES);
-            if (ps.length() > limit) bad += ps.length() - limit;
+            int limit = BackupFormat.checkedCount(ps.length());
             for (int i = 0; i < limit; i++) {
                 org.json.JSONObject e = ps.optJSONObject(i);
                 if (e == null) { bad++; continue; }
@@ -1614,8 +1606,7 @@ public class Prefs {
     private static int parseBackupRecent(org.json.JSONArray array, List<String> into) {
         int bad = 0;
         if (array == null) return bad;
-        int limit = Math.min(array.length(), MAX_BACKUP_ENTRIES);
-        if (array.length() > limit) bad += array.length() - limit;
+        int limit = BackupFormat.checkedCount(array.length());
         for (int i = 0; i < limit; i++) {
             Object item = array.opt(i);
             if (item instanceof String && validBackupPath((String) item)) into.add((String) item);
@@ -1644,14 +1635,14 @@ public class Prefs {
     private static MergeResult mergeBackup(BackupFormat.Backup b, boolean apply) {
         MergeResult res = new MergeResult();
         SharedPreferences.Editor batch = apply ? sp.edit() : null;
-        java.util.LinkedHashSet<String> idxSet = apply
-                ? new java.util.LinkedHashSet<>(splitPathList(getProgressIndexRaw())) : null;
-        boolean idxChanged = false;
         boolean batchChanged = false;
-
-        // ---- 进度 / 时长 / 打开时间（合并进单个 Editor 一次性落盘，避免数千次 apply 风暴）----
+        // 一个 Editor 在 apply 前无法读到前一行的写入。预览和落盘都先按路径合成唯一记录。
+        java.util.Map<String, BackupFormat.BackupProgress> records = new java.util.LinkedHashMap<>();
         for (BackupFormat.BackupProgress bp : b.progresses) {
             if (!validBackupPath(bp.path) || isTransientPath(bp.path)) continue;
+            records.merge(bp.path, bp, BackupFormat::mergeRecords);
+        }
+        for (BackupFormat.BackupProgress bp : records.values()) {
             Progress local = getProgress(bp.path, apply);
             NovelPosition localNovel = Util.isNovelName(bp.path) ? getNovelPosition(bp.path, apply) : null;
             String key = keyOf(bp.path);
@@ -1686,24 +1677,14 @@ public class Prefs {
                 batch.putLong("ot_" + key, bp.openTime);
                 batchChanged = true;
             }
-            if (idxSet.add(bp.path)) idxChanged = true;
-        }
-        if (apply) {
-            if (idxChanged) {
-                java.util.List<String> idxList = new java.util.ArrayList<>(idxSet);
-                while (idxList.size() > PROGRESS_INDEX_MAX) idxList.remove(0);
-                String joined = joinPathList(idxList);
-                batch.putString(KEY_PROGRESS_INDEX, joined);
-                synchronized (PGIDX_CACHE_LOCK) {
-                    pgIdxCacheRaw = joined;
-                    pgIdxCacheSet = new java.util.LinkedHashSet<>(idxList);
-                }
+            if (!sp.contains(PATH_PREFIX + key)) {
+                batch.putString(PATH_PREFIX + key, bp.path);
                 batchChanged = true;
             }
-            if (batchChanged) {
-                batch.apply();
-                progressSeq++;
-            }
+        }
+        if (apply && batchChanged) {
+            batch.apply();
+            progressSeq++;
         }
 
         // ---- 最近（并集）----
@@ -1753,12 +1734,10 @@ public class Prefs {
                 editor.putString(key, joinPathList(new java.util.ArrayList<>(new java.util.LinkedHashSet<>(values))));
             }
         }
-        List<String> known = splitPathList(getProgressIndexRaw());
-        known.remove(oldPath);
-        if (!known.contains(path)) known.add(path);
-        while (known.size() > PROGRESS_INDEX_MAX) known.remove(0);
-        editor.putString(KEY_PROGRESS_INDEX, joinPathList(known));
         String hash = keyOf(oldPath);
+        List<String> legacy = splitPathList(sp.getString(KEY_PROGRESS_INDEX, ""));
+        if (legacy.remove(oldPath)) editor.putString(KEY_PROGRESS_INDEX, joinPathList(legacy));
+        editor.remove(PATH_PREFIX + hash).putString(PATH_PREFIX + newKey, path);
         for (int shelf = SCOPE_PDF; shelf <= SCOPE_NOVEL; shelf++) {
             if (oldPath.equals(resumePin(shelf))) editor.putString(resumePinKey(shelf), path);
         }

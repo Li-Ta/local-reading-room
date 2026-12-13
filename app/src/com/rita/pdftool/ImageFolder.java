@@ -37,20 +37,44 @@ public final class ImageFolder {
                 || s.endsWith(".webp") || s.endsWith(".gif") || s.endsWith(".bmp");
     }
 
-    /** 扫描缓存冷启动用，只计数，不为书架排序图片。 */
+    // 正常扫描、载入磁盘快照及部分删除后的核对都刷新总字节数；翻页和搜索不反复列目录。
+    private static final java.util.Map<File, Long> FOLDER_BYTES = Collections.synchronizedMap(
+            new java.util.LinkedHashMap<File, Long>(128, .75f, true) {
+                @Override protected boolean removeEldestEntry(java.util.Map.Entry<File, Long> entry) {
+                    return size() > 2 * Util.SCAN_MAX_COUNT;
+                }
+            });
+
+    static void rememberBytes(File dir, long bytes) { FOLDER_BYTES.put(dir, bytes); }
+
+    static boolean hasSize(File dir) { return FOLDER_BYTES.containsKey(dir); }
+
+    static long sortBytes(File dir) {
+        Long bytes = FOLDER_BYTES.get(dir);
+        return bytes != null ? bytes : totalBytes(dir);
+    }
+
     static int totalImages(File dir) {
         File[] files = dir.listFiles();
-        if (files == null) return 0;
+        if (files == null) {
+            rememberBytes(dir, -1);
+            return 0;
+        }
         int count = 0;
-        for (File f : files) if (isPage(f)) count++;
+        long total = 0;
+        for (File f : files) if (isPage(f)) {
+            count++;
+            total += f.length();
+        }
+        rememberBytes(dir, total);
         return count;
     }
 
     public static long totalBytes(File dir) {
         File[] files = dir.listFiles();
-        if (files == null) return -1;
-        long total = 0;
-        for (File file : files) if (isPage(file)) total += file.length();
+        long total = files == null ? -1 : 0;
+        if (files != null) for (File file : files) if (isPage(file)) total += file.length();
+        rememberBytes(dir, total);
         return total;
     }
 

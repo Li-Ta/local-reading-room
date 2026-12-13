@@ -63,6 +63,12 @@ public final class EpubRegressionTest {
             run(dir,"attribute-tabs-newlines",book("\t\n=\n\t","one.xhtml"),true);
             run(dir,"path-with-space",book("=","chapter one.xhtml"),true);
             run(dir,"path-with-entity",book("=","one&amp;two.xhtml"),true);
+            for (String href : new String[]{"A+B%20C.xhtml", "A%2BB%20C.xhtml"}) {
+                Map<String,String> paths = book("=", href);
+                paths.put("OPS/A+B C.xhtml", paths.remove("OPS/" + href));
+                paths.put("OPS/A B C.xhtml", "<html><body>Wrong chapter.</body></html>");
+                run(dir, "plus-and-space-" + passed, paths, true);
+            }
             Map<String,String> b = book("=","one.xhtml");
             b.put("OPS/book.opf", b.get("OPS/book.opf").replace("<package ","<package xmlns:p=\"http://www.idpf.org/2007/opf\" ")
                     .replace("<manifest", "<p:manifest").replace("</manifest", "</p:manifest")

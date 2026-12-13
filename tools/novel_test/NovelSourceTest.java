@@ -81,6 +81,17 @@ public class NovelSourceTest {
         eq("误判防护：只切 1 章", 1, s3.texts.length);
         ok("正文完整保留", s3.texts[0].contains("第二天") && s3.texts[0].contains("第三回合"),
                 s3.texts[0]);
+        String rounds = "开局了。\n第二回合他赢了。\n第三回合他输了。\n一切都结束了。";
+        TxtNovelSource.Split fight = TxtNovelSource.splitChapters("第一章 对决\n" + rounds);
+        eq("行首的回合不分章", 1, fight.texts.length);
+        eq("连续回合正文逐字保留", rounds, fight.texts[0]);
+        TxtNovelSource.Split consecutive = TxtNovelSource.splitChapters(
+                "第一章开端\n第二回：转折\n正文\n第三章");
+        eq("连续标题和末尾标题均保留", "第一章开端|第二回：转折|第三章",
+                String.join("|", consecutive.titles));
+        eq("正文和章名保持对应", "|正文|", String.join("|", consecutive.texts));
+        TxtNovelSource.Split volumes = TxtNovelSource.splitChapters("第一卷 上\n第二卷 下\n第一章 初见\n正文");
+        eq("连续卷标题不覆盖", "第一卷 上\n第二卷 下\n正文", volumes.texts[0]);
 
         String noHead = repeat("字", 9000);
         TxtNovelSource.Split s4 = TxtNovelSource.splitChapters(noHead);

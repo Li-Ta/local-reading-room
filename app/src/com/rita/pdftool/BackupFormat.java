@@ -43,6 +43,25 @@ public final class BackupFormat {
      */
     public static final int VERSION = 4;
 
+    /** Report success only after the document provider has also closed its stream. */
+    static String writeResult(java.util.concurrent.Callable<java.io.OutputStream> open, String text) {
+        try (java.io.OutputStream os = open.call()) {
+            if (os == null) throw new java.io.IOException("无法打开目标文件");
+            os.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            os.flush();
+        } catch (Exception failure) {
+            String message = failure.getMessage();
+            return "导出失败：" + (message == null || message.isEmpty() ? "无法写入目标文件" : message);
+        }
+        return "备份已导出";
+    }
+
+    /** 读写使用同一限制，超过时明确拒绝，不能默默截断。 */
+    static int checkedCount(int count) {
+        if (count > 50_000) throw new IllegalArgumentException("单个书籍记录列表超过 50000 条，无法完整处理");
+        return count;
+    }
+
     /** 备份文件里的一条阅读进度 */
     public static final class BackupProgress {
         public final String path;
@@ -97,6 +116,8 @@ public final class BackupFormat {
          * 导入完成后如实告诉用户「有 N 条没读进去」，别让他以为全都恢复好了。
          */
         public int badEntries = 0;
+        /** 仅供导出时告知用户，不写入备份文件。 */
+        public int unresolvedRecords;
     }
 
     /**
@@ -106,6 +127,7 @@ public final class BackupFormat {
      * Android API，正适合放在能被 PC 侧测试直接跑的地方（{@code BackupJsonTest}）。
      */
     public static String toJson(Backup b, String appName) {
+        checkedCount(b.progresses.size());
         StringBuilder sb = new StringBuilder(4096);
         sb.append("{\n");
         sb.append("  \"app\": ").append(jsonQuote(appName)).append(",\n");
@@ -148,6 +170,12 @@ public final class BackupFormat {
         return sb.toString();
     }
 
+    static BackupProgress mergeRecords(BackupProgress a, BackupProgress b) {
+        BackupProgress furthest = isFurther(b, a.progress, a.novel) ? b : a;
+        return new BackupProgress(a.path, furthest.progress, Math.max(a.readSeconds, b.readSeconds),
+                Math.max(a.openTime, b.openTime), furthest.novel, a.opened || b.opened);
+    }
+
     /** 小说比较先看章，再看字符；旧记录没有锚点则退回章内页码。 */
     static boolean isFurther(BackupProgress incoming, Prefs.Progress local, Prefs.NovelPosition localNovel) {
         if (incoming.novel != null) {
@@ -178,6 +206,7 @@ public final class BackupFormat {
     }
 
     private static String jsonStringArray(java.util.List<String> list) {
+        checkedCount(list.size());
         StringBuilder sb = new StringBuilder("[");
         for (int i = 0; i < list.size(); i++) {
             if (i > 0) sb.append(", ");

@@ -87,6 +87,11 @@ javac -encoding UTF-8 -nowarn -cp "$PLATFORM" -d "$OUT" \
       "$PROJ/app/src/com/rita/pdftool/LibrarySearch.java" \
       "$PROJ/app/src/com/rita/pdftool/NovelSort.java" \
       "$PROJ/app/src/com/rita/pdftool/VideoFormats.java" \
+      "$PROJ/app/src/com/rita/pdftool/ReadOrderStore.java" \
+      "$PROJ/app/src/com/rita/pdftool/ReaderProgress.java" \
+      "$SCRIPT_DIR/ReaderRecoveryTest.java" \
+      "$PROJ/app/src/com/rita/pdftool/VideoBackup.java" \
+      "$SCRIPT_DIR/VideoBackupTest.java" \
       "$PROJ/app/src/com/rita/pdftool/VideoPrefs.java" \
       "$PROJ/app/src/com/rita/pdftool/VideoDirectory.java" \
       "$PROJ/app/src/com/rita/pdftool/VideoHistory.java" \
@@ -173,3 +178,7 @@ java -Dfile.encoding=UTF-8 -cp "$CP" com.rita.pdftool.ReaderChromeTest
 echo
 echo "=== 运行：缩略图 LIFO 队列与首图快路径 ==="
 java -Dfile.encoding=UTF-8 -cp "$CP" com.rita.pdftool.ThumbQueueTest
+
+java -Dfile.encoding=UTF-8 -cp "$CP" com.rita.pdftool.VideoBackupTest
+
+java -Dfile.encoding=UTF-8 -cp "$CP" com.rita.pdftool.ReaderRecoveryTest

@@ -258,7 +258,7 @@ public class SwipePager extends ViewGroup {
         if (recentChrome == null) addView(v);
         else addView(v, indexOfChild(recentChrome));
 
-        int w = getWidth(), h = getHeight();
+        int w = getWidth(), h = pageHeight(getHeight());
         if (w > 0 && h > 0) {
             v.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
                     MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY));
@@ -266,12 +266,17 @@ public class SwipePager extends ViewGroup {
         }
     }
 
+    // The floating navigation bar can grow with font scale and system insets.
+    private int pageHeight(int height) {
+        return Math.max(0, height - getPaddingBottom());
+    }
+
     // ==================== 布局 ====================
 
     @Override
     protected void onMeasure(int widthSpec, int heightSpec) {
         int w = MeasureSpec.getSize(widthSpec);
-        int h = MeasureSpec.getSize(heightSpec);
+        int h = pageHeight(MeasureSpec.getSize(heightSpec));
         for (int i = 0; i < pageCount; i++) {
             View v = pages[i];
             if (v == null) continue;
@@ -282,12 +287,12 @@ public class SwipePager extends ViewGroup {
             recentChrome.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
                     MeasureSpec.makeMeasureSpec(RecentShelfChrome.heightPx(getContext()), MeasureSpec.EXACTLY));
         }
-        setMeasuredDimension(w, h);
+        setMeasuredDimension(w, MeasureSpec.getSize(heightSpec));
     }
 
     @Override
     protected void onLayout(boolean changed, int l, int t, int r, int b) {
-        int w = getWidth(), h = getHeight();
+        int w = getWidth(), h = pageHeight(getHeight());
         // 按页号摆位，不依赖 addView 的先后顺序
         for (int i = 0; i < pageCount; i++) {
             View v = pages[i];

@@ -54,6 +54,7 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
     }
 
     private static boolean scanning = false;
+    private boolean deleting;
     private static boolean scanAgain;
     /**
      * 正在跑的这次扫描是不是「后台核对」（1.24.19，与 ComicView 同一套做法）。
@@ -963,6 +964,7 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
      * 「最近」只移出记录，「全部」才真删文件（二次确认）。
      */
     private void onDeleteAction() {
+        if (deleting) { toast("正在删除，请稍后重试"); return; }
         if (selected.isEmpty()) { toast("没有选中项"); return; }
         if (mode == MODE_RECENT) {
             List<String> kept = new ArrayList<>();
@@ -981,22 +983,37 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
                 .setMessage("将从手机存储里删除选中的 " + targets.size()
                         + " 个小说文件，不会删除文件夹或其他文件。这一步无法撤销。")
                 .setNegativeButton("取消", null)
-                .setPositiveButton("删除", (d, w) -> {
-                    int n = 0;
-                    for (String p : targets) {
-                        File f = new File(p);
-                        if (!Util.isNovelName(f.getName()) || !f.isFile() || !f.delete()) continue;
-                        n++;
-                        Prefs.removeProgress(p);
-                        Prefs.unmarkRead(p);
-                        Prefs.removeFromNovelRecent(p);
-                    }
-                    int failed = targets.size() - n;
-                    toast("已删除 " + n + " 本" + (failed == 0 ? "" : "，失败 " + failed + " 本"));
-                    exitSelection();
-                    startScan(true, false);
-                })
+                .setPositiveButton("删除", (d, w) -> deleteBooks(targets))
                 .show();
+    }
+
+    private void deleteBooks(List<String> targets) {
+        if (deleting) return;
+        deleting = true;
+        int epoch = ScanCache.rootEpoch(Prefs.SCOPE_NOVEL);
+        exitSelection();
+        toast("正在删除所选小说…");
+        new Thread(() -> {
+            java.util.Set<String> removed = Util.deleteSelectedBooks(targets, Prefs.SCOPE_NOVEL);
+            ui.post(() -> {
+                deleting = false;
+                Prefs.clearDeletedProgress(Prefs.SCOPE_NOVEL, removed);
+                FileStatCache.invalidateAll(removed);
+                if (epoch != ScanCache.rootEpoch(Prefs.SCOPE_NOVEL)) return;
+                if (!removed.isEmpty() && cache != null) {
+                    List<File> remaining = new ArrayList<>(cache);
+                    remaining.removeIf(file -> removed.contains(file.getAbsolutePath()));
+                    cache = java.util.Collections.unmodifiableList(remaining);
+                    ScanCache.saveAsync(ctx.getApplicationContext(), CACHE_KIND, remaining);
+                    broadcast();
+                }
+                if (!isAttachedToWindow()) return;
+                int failed = targets.size() - removed.size();
+                toast("已删除 " + removed.size() + " 本" + (failed == 0 ? "" : "，失败 " + failed + " 本"));
+                rebuild();
+                if (scanning) scanAgain = true;
+            });
+        }, "novel-delete").start();
     }
 
     private void toast(String s) {

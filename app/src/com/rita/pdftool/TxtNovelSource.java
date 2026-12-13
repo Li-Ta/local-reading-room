@@ -40,15 +40,15 @@ final class TxtNovelSource extends NovelSource {
      *
      * <p>刻意**不**用「^第.{1,6}[章节回卷]」这种宽泛写法：
      * 正文里「第二天」「第三回合」会被误判成章节标题，一本小说切成几百段。
-     * 这里要求「第」后面是数字或中文数字，且紧跟章节量词，然后**必须到行尾或空格**。
+     * 「回、节、篇、集」后需有分隔符或到行尾。「第一章开端」这样的紧凑章名仍可识别。
      *
      * <p>⚠️ 量词里**不含「卷」**：卷不是章。中文排版里「第二卷」下面可能还有
      * 好几章，把卷当章会切出一堆只有标题、没有正文的空章。卷由
      * {@link #VOLUME_HEAD} 单独认，并作为分隔行带到下一章开头。
      */
     private static final Pattern CHAPTER_HEAD = Pattern.compile(
-            "^[\\s\\u3000]*第[0-9０-９零一二三四五六七八九十百千万两]{1,10}[章节回篇集]"
-                    + "(?:[\\s\\u3000:：、.．\\-—]{0,3}(.{0,60}))?$");
+            "^[\\s\\u3000]*第[0-9０-９零一二三四五六七八九十百千万两]{1,10}"
+                    + "(?:章.{0,63}|[节回篇集](?:[\\s\\u3000:：、.．\\-—].{0,62})?)$");
 
     /** 卷标题（只当分隔提示，不单独成章；带到下一章开头） */
     private static final Pattern VOLUME_HEAD = Pattern.compile(
@@ -218,7 +218,7 @@ final class TxtNovelSource extends NovelSource {
      * 把全文切成章节。
      *
      * <p>规则：遇到章节标题行就开新章；标题行之前的序章/前言单独成章（标题「前言」），
-     * 空内容丢弃。一整本都没标题时按字数切。
+     * 连续出现的标题也要保留。一整本都没标题时按字数切。
      *
      * <p>卷标题（「第二卷 …」）**不属于任何一章**：它挂起在 {@code pendingVolume} 里，
      * 等下一个章节标题出现时<b>带到新章开头</b>。这样做是因为卷在书里是
@@ -235,7 +235,7 @@ final class TxtNovelSource extends NovelSource {
         // 用 indexOf('\n') 游标遍历，避免 all.split("\n", -1) 瞬间分配几十万行 String[]
         StringBuilder cur = new StringBuilder();
         String curTitle = null;
-        String pendingVolume = null;
+        StringBuilder pendingVolume = new StringBuilder();
         boolean sawHead = false;
         Matcher chMatcher = CHAPTER_HEAD.matcher("");
         Matcher volMatcher = VOLUME_HEAD.matcher("");
@@ -256,19 +256,19 @@ final class TxtNovelSource extends NovelSource {
                 if (chMatcher.reset(t).matches()) {
                     sawHead = true;
                     String body = cur.toString().trim();
-                    if (body.length() > 0) {
+                    if (!body.isEmpty() || curTitle != null) {
                         titles.add(curTitle == null ? "前言" : curTitle);
                         texts.add(body);
                     }
                     curTitle = SPACE_COLLAPSE.matcher(t).replaceAll(" ");
                     cur.setLength(0);
-                    if (pendingVolume != null) {
-                        cur.append(pendingVolume).append('\n');
-                        pendingVolume = null;
+                    if (pendingVolume.length() > 0) {
+                        cur.append(pendingVolume);
+                        pendingVolume.setLength(0);
                     }
                     matched = true;
                 } else if (volMatcher.reset(t).matches()) {
-                    pendingVolume = SPACE_COLLAPSE.matcher(t).replaceAll(" ");
+                    pendingVolume.append(SPACE_COLLAPSE.matcher(t).replaceAll(" ")).append('\n');
                     matched = true;
                 }
             }
@@ -278,24 +278,11 @@ final class TxtNovelSource extends NovelSource {
             if (nl < 0) break;
             pos = nl + 1;
         }
-        String body = cur.toString().trim();
-        if (body.length() > 0) {
-            titles.add(curTitle == null ? (sawHead ? "正文" : "全文") : curTitle);
-            texts.add(body);
-        }
-        // 卷标题挂在末尾且后面再没有章节：别把它丢了
-        if (pendingVolume != null) {
-            if (texts.isEmpty()) {
-                titles.add(pendingVolume);
-                texts.add(pendingVolume);
-            } else {
-                int last = texts.size() - 1;
-                texts.set(last, texts.get(last) + "\n\n" + pendingVolume);
-            }
-        }
-
-        // 没认出任何标题 → 按字数切块
-        if (!sawHead || texts.isEmpty()) return chunk(all);
+        if (!sawHead) return chunk(all);
+        // 最后一个标题后面即使没有正文，也不能无声丢弃。
+        if (pendingVolume.length() > 0) cur.append('\n').append(pendingVolume);
+        titles.add(curTitle);
+        texts.add(cur.toString().trim());
         // Keep chapter indices stable for existing progress; do not discard long chapter tails.
 
         return new Split(titles, texts);

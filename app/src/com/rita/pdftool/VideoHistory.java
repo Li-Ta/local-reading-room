@@ -269,7 +269,8 @@ final class VideoHistory {
         if (pinned != null) homePins.updateVideo(editor, pinned.uri, savedEntry);
         editor.apply();
         if (replaced != null) releaseUnused(replaced.uri);
-        if (evicted != null) releaseUnused(evicted.uri);
+        // Eviction only bounds the Recent list. Keep the opened marker until history is cleared.
+        if (evicted != null) releaseGrantIfUnused(evicted.uri);
         if (pinned != null && !pinned.uri.equals(location)) releaseUnused(pinned.uri);
     }
 
@@ -366,32 +367,61 @@ final class VideoHistory {
         return removed.size();
     }
 
-    boolean relink(Entry old, Uri uri, boolean recent, boolean favorite) {
-        if (!retain(uri)) return false;
-        return relinkAuthorized(old, uri, recent, favorite);
+    private boolean relinkAuthorized(Entry old, Uri uri, boolean recent, boolean favorite) {
+        RestoreBatch batch = new RestoreBatch();
+        return batch.addAuthorized(old, uri, recent, favorite) && batch.apply();
     }
 
-    private boolean relinkAuthorized(Entry old, Uri uri, boolean recent, boolean favorite) {
-        Entry current = find(uri);
-        // A completed backup has a zero restart position, not a newer position than an active local rewatch.
-        boolean finished = current != null && current.finished
-                || old.finished && (current == null || current.position == 0);
-        int duration = Math.max(old.duration, current == null ? 0 : current.duration);
-        int position = finished ? 0 : Math.max(old.position, current == null ? 0 : current.position);
-        Entry replacement = new Entry(uri, old.title, position, duration, finished, old.parent);
-        if (recent || lookup(entries(), uri) != null) save(replacement);
-        if (favorite || isFavorite(uri)) {
-            List<Entry> saved = favorites();
-            Entry exists = lookup(saved, uri);
-            if (exists == null) saved.add(0, replacement);
-            else saved.set(saved.indexOf(exists), replacement);
-            write(FAVORITES, saved);
+    /** One worker owns a batch. Keep local rows in place and append imports in backup order. */
+    final class RestoreBatch {
+        private final String recentBefore = prefs.getString(KEY, "[]");
+        private final String savedBefore = prefs.getString(FAVORITES, "[]");
+        private final List<Entry> recent = parseList(recentBefore, LIMIT);
+        private final List<Entry> saved = parseList(savedBefore, Integer.MAX_VALUE);
+        private final java.util.Map<Uri, Boolean> grants = new java.util.HashMap<>();
+        private final List<Entry> pins = new ArrayList<>();
+
+        boolean add(Entry old, Uri uri, boolean wasRecent, boolean wasFavorite) {
+            // A SAF tree grants access to all of its children. Check it once per batch.
+            Uri grant = isDocument(uri) ? grantFor(uri) : uri;
+            if (!grants.computeIfAbsent(grant, VideoHistory.this::retain)) return false;
+            return addAuthorized(old, uri, wasRecent, wasFavorite);
         }
-        if (old.uri != null && !same(old.uri, uri)) {
-            remove(old.uri);
-            removeFavorite(old.uri);
+
+        private boolean addAuthorized(Entry old, Uri uri, boolean wasRecent, boolean wasFavorite) {
+            Entry localRecent = lookup(recent, uri), localSaved = lookup(saved, uri);
+            // Never evict a newer local row to report an older import as successful.
+            if (wasRecent && localRecent == null && recent.size() >= LIMIT) return false;
+            Entry pinned = homePins.findVideo(uri);
+            Entry local = localRecent != null ? localRecent : localSaved != null ? localSaved : pinned;
+            boolean keepLocal = local != null && (local.position > 0 || local.finished);
+            Entry replacement = new Entry(uri, old.title, keepLocal ? local.position : old.position,
+                    Math.max(old.duration, local == null ? 0 : local.duration),
+                    keepLocal ? local.finished : old.finished, old.parent);
+            if (wasRecent || localRecent != null) putRestored(recent, localRecent, replacement);
+            if (wasFavorite || localSaved != null) putRestored(saved, localSaved, replacement);
+            if (pinned != null) pins.add(replacement);
+            return true;
         }
-        return true;
+
+        boolean apply() {
+            String recentAfter = encode(recent), savedAfter = encode(saved);
+            // If playback changed the library during a slow provider query, retry later.
+            if (!recentBefore.equals(prefs.getString(KEY, "[]"))
+                    || !savedBefore.equals(prefs.getString(FAVORITES, "[]"))) return false;
+            prefs.edit().putString(KEY, recentAfter).putString(FAVORITES, savedAfter).apply();
+            for (Entry pin : pins) {
+                SharedPreferences.Editor editor = prefs.edit();
+                homePins.updateVideo(editor, pin.uri, pin);
+                editor.apply();
+            }
+            return true;
+        }
+    }
+
+    static void putRestored(List<Entry> rows, Entry local, Entry replacement) {
+        if (local == null) rows.add(replacement);
+        else rows.set(rows.indexOf(local), replacement);
     }
 
     /** Update both saved lists without treating a relocation as a new playback. */
@@ -454,6 +484,10 @@ final class VideoHistory {
 
     void releaseUnused(Uri uri) {
         if (find(uri) == null) prefs.edit().remove(openedKey(uri)).apply();
+        releaseGrantIfUnused(uri);
+    }
+
+    private void releaseGrantIfUnused(Uri uri) {
         if (!isDocument(uri)) return;
         Uri grant = grantFor(uri);
         if (grant.equals(tree())) return;

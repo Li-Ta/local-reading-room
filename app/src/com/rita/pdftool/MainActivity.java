@@ -95,8 +95,16 @@ public class MainActivity extends BaseActivity {
     }
 
     void showVideoRelink() {
-        VideoBackup backup = new VideoBackup(this);
-        java.util.Map<String, VideoBackup.Record> pending = backup.pending();
+        new Thread(() -> {
+            VideoBackup backup = new VideoBackup(getApplicationContext());
+            java.util.Map<String, VideoBackup.Record> pending = backup.pending();
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) presentVideoRelink(backup, pending);
+            });
+        }, "video-pending").start();
+    }
+
+    private void presentVideoRelink(VideoBackup backup, java.util.Map<String, VideoBackup.Record> pending) {
         if (pending.isEmpty()) {
             AppDialogs.builder(this).setTitle("重新关联视频").setMessage("没有待关联的视频记录。换机后请先导入备份。")
                     .setPositiveButton("知道了", null).show();
@@ -116,8 +124,18 @@ public class MainActivity extends BaseActivity {
                         videoRelinkKey = keys[i];
                         launchPicker(VideoBackup.pickVideo(), PICK_VIDEO_RELINK);
                     }).setNeutralButton("移除待关联记录", (confirm, which) -> {
-                        try { backup.forget(keys[i]); refreshMorePane(); showVideoRelink(); }
-                        catch (org.json.JSONException e) { toast("未能移除记录"); }
+                        new Thread(() -> {
+                            try {
+                                backup.forget(keys[i]);
+                                runOnUiThread(() -> {
+                                    if (isFinishing() || isDestroyed()) return;
+                                    refreshMorePane();
+                                    showVideoRelink();
+                                });
+                            } catch (org.json.JSONException | RuntimeException e) {
+                                videoPickerError("未能移除记录");
+                            }
+                        }, "video-forget").start();
                     }).setNegativeButton("取消", null).show();
         }).setNegativeButton("关闭", null).setNeutralButton("扫描目录", (d, w) -> {
             // https://developer.android.com/training/data-storage/shared/documents-files#grant-access-directory
@@ -138,23 +156,57 @@ public class MainActivity extends BaseActivity {
         if (workspace != null) workspace.refresh();
     }
 
-    private void finishVideoRelink(Uri uri, String key) {
-        VideoBackup backup = new VideoBackup(this);
-        VideoBackup.Record record = backup.pending().get(key);
-        if (record == null) return;
-        String name = LocalDocuments.displayName(this, uri);
-        if (!VideoBackup.isVideo(this, uri, name)) { toast("请选择本地视频文件"); return; }
-        AppDialogs.builder(this).setTitle("确认关联视频")
-                .setMessage(record.title + "\n→ " + name + "\n\n只恢复记录，不移动或修改文件。")
-                .setPositiveButton("确认关联", (d, which) -> {
-                    try {
-                        if (backup.link(key, uri, VideoDirectory.parentOf(uri), name)) {
-                            onVideoBackupLinked();
-                            toast("已恢复视频记录");
-                            showVideoRelink();
-                        } else toast("无法保留此视频的读取权限，请重新选择");
-                    } catch (org.json.JSONException e) { toast("未能保存关联"); }
-                }).setNegativeButton("取消", null).show();
+    private void videoPickerError(String message) {
+        runOnUiThread(() -> {
+            if (!isFinishing() && !isDestroyed()) toast(message);
+        });
+    }
+
+    // A provider can block on both DISPLAY_NAME and MIME type, even for a local document.
+    private void handlePickedVideo(Uri uri, String key) {
+        new Thread(() -> {
+            try {
+                android.content.Context app = getApplicationContext();
+                String name = LocalDocuments.displayName(app, uri);
+                if (!VideoBackup.isVideo(app, uri, name)) {
+                    videoPickerError("请选择本地视频文件");
+                    return;
+                }
+                if (key == null) {
+                    runOnUiThread(() -> {
+                        if (!isFinishing() && !isDestroyed()) VideoActivity.open(this, uri);
+                    });
+                    return;
+                }
+                VideoBackup backup = new VideoBackup(app);
+                VideoBackup.Record record = backup.pending().get(key);
+                if (record == null) { videoPickerError("待关联记录已变更"); return; }
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    AppDialogs.builder(this).setTitle("确认关联视频")
+                            .setMessage(record.title + "\n→ " + name + "\n\n只恢复记录，不移动或修改文件。")
+                            .setPositiveButton("确认关联", (d, which) -> linkVideo(backup, key, uri, name))
+                            .setNegativeButton("取消", null).show();
+                });
+            } catch (RuntimeException failure) { videoPickerError("无法读取视频信息，请重新选择"); }
+        }, "video-inspect").start();
+    }
+
+    private void linkVideo(VideoBackup backup, String key, Uri uri, String name) {
+        new Thread(() -> {
+            try {
+                if (!backup.link(key, uri, VideoDirectory.parentOf(uri), name)) {
+                    videoPickerError("未能关联，请检查访问权限或最近记录容量，原记录仍保留");
+                    return;
+                }
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    onVideoBackupLinked();
+                    toast("已恢复视频记录");
+                    showVideoRelink();
+                });
+            } catch (org.json.JSONException | RuntimeException e) { videoPickerError("未能保存关联"); }
+        }, "video-link").start();
     }
 
     void videoFolderBlocksChanged() {
@@ -358,7 +410,7 @@ public class MainActivity extends BaseActivity {
             String local = LocalDocuments.path(uri, false);
             String kind = name == null ? "" : name.toLowerCase(java.util.Locale.ROOT);
             boolean allowed = shelf == 0 ? Util.isPdfName(kind) || "application/pdf".equals(mime)
-                    : shelf == 1 ? Util.isComicContainerName(kind)
+                    : shelf == 1 ? Util.isComicContainerName(kind) || LocalDocuments.comicMime(mime)
                     : Util.isNovelName(kind) || "application/epub+zip".equals(mime) || "text/plain".equals(mime);
             String direct = local != null && new java.io.File(local).isFile() && new java.io.File(local).canRead()
                     ? local : null;
@@ -1027,19 +1079,9 @@ public class MainActivity extends BaseActivity {
     private void writeBackupTo(Uri uri, String text) {
         toast("正在写入…");
         new Thread(() -> {
-            String err = null;
-            try (java.io.OutputStream os = getContentResolver().openOutputStream(uri)) {
-                if (os == null) throw new java.io.IOException("无法打开目标文件");
-                os.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                os.flush();
-            } catch (Throwable t) {
-                err = t.getMessage();
-            }
-            final String e = err;
+            String message = BackupFormat.writeResult(() -> getContentResolver().openOutputStream(uri), text);
             runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed()) return;
-                if (e != null) toast("导出失败：" + e);
-                else toast("备份已导出");
+                if (!isFinishing() && !isDestroyed()) toast(message);
             });
         }, "backup-write").start();
     }
@@ -1232,7 +1274,7 @@ public class MainActivity extends BaseActivity {
             String key = videoRelinkKey;
             videoRelinkKey = null;
             if (key != null && res == RESULT_OK && data != null && data.getData() != null)
-                finishVideoRelink(data.getData(), key);
+                handlePickedVideo(data.getData(), key);
             return;
         }
         if (req == PICK_MOVED_BOOK || req == PICK_MOVED_PARENT) {
@@ -1280,7 +1322,7 @@ public class MainActivity extends BaseActivity {
             } else toast("无法保存文件夹权限，请选择手机里的文件夹");
             return;
         }
-        if (req == PICK_VIDEO) VideoActivity.open(this, data.getData());
+        if (req == PICK_VIDEO) handlePickedVideo(data.getData(), null);
         else if (req == PICK_RELINK_ROOT) BookRelinkDialog.show(this, data.getData());
         else if (req == REQ_PICK_PDF || req == PICK_COMIC || req == PICK_NOVEL)
             openShelfDocument(data.getData(), req == PICK_NOVEL ? 2 : req == PICK_COMIC ? 1 : 0);

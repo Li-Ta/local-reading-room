@@ -553,8 +553,7 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
                     if (!removed.isEmpty()) {
                         FileStatCache.invalidateAll(removed);
                         if (finalKeep != null) cache = finalKeep;
-                        removeFromList(Prefs.getComicRecentRaw(), removed);
-                        for (String path : removed) { Prefs.removeProgress(path); Prefs.unmarkRead(path); }
+                        Prefs.clearDeletedProgress(Prefs.SCOPE_COMIC, new java.util.HashSet<>(removed));
                     }
                     if (isAttachedToWindow()) {
                         rebuild();
@@ -917,6 +916,32 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
         if (pendingScroll != null && pendingScroll.restore(shelfList())) pendingScroll = null;
     }
 
+    private boolean loadingSizes;
+
+    /** 冷启动先进入收藏页时，还没有书库扫描提供的目录大小。 */
+    private boolean prepareFolderSizes(List<File> src) {
+        if (mode != MODE_FAV || sortMode != SORT_SIZE) return true;
+        if (loadingSizes) return false;
+        List<File> missing = new ArrayList<>();
+        for (File file : src) {
+            if (!ImageFolder.hasSize(file) && FileStatCache.of(file).isDirectory) missing.add(file);
+        }
+        if (missing.isEmpty()) return true;
+        loadingSizes = true;
+        showLoading("正在统计漫画大小…", "");
+        new Thread(() -> {
+            for (File file : missing) {
+                try { ImageFolder.totalBytes(file); }
+                catch (SecurityException ignored) { ImageFolder.rememberBytes(file, -1); }
+            }
+            ui.post(() -> {
+                loadingSizes = false;
+                if (isAttachedToWindow()) rebuild();
+            });
+        }, "comic-favorite-sizes").start();
+        return false;
+    }
+
     private void rebuild() {
         // ⚠️ 只有「全部」依赖扫描结果。收藏/最近的数据源是 Prefs，
         // 扫描没回来也该照常画（否则冷启动后先进收藏页是一片空白）。
@@ -930,6 +955,7 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
         boolean searching = folderMode && !searchQuery.isEmpty();
         boolean filtering = folderMode && statusFilter != LibraryToolbar.STATUS_ALL;
         List<File> src = (searching || filtering) ? cache : sourceList();
+        if (!prepareFolderSizes(src)) return;
         // ⚠️ 只有「最近」有在读/已读筛选。收藏不筛（主人 2026-11-21 要求）——
         // 页面上只标出读到哪，不按进度藏条目。
         if (mode == MODE_RECENT) src = applyRecentFilter(src);

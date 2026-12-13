@@ -18,7 +18,7 @@ public class CacheCopyTest {
 
     public static void main(String[] args) throws Exception {
         testIsCacheCopyName();
-        testSiblingSkipsCacheCopies();
+        testExternalCopiesChain();
         testRealFilesStillChain();
         testSourceGuards();
         System.out.println();
@@ -52,33 +52,16 @@ public class CacheCopyTest {
         check("null 安全", !Util.isCacheCopyName(null));
     }
 
-    /**
-     * 核心用例：外部打开的书（path 在 cacheDir 的 doc_*.pdf）不能接续到
-     * 同目录的另一份副本 —— 那会是毫不相干的书（1.10.1 修的 P1）。
-     */
-    static void testSiblingSkipsCacheCopies() throws Exception {
-        File dir = Files.createTempDirectory("cachecopy").toFile();
+    /** 只有私有缓存里的副本才需要排除；书库里的同名原件是正常书籍。 */
+    static void testExternalCopiesChain() throws Exception {
+        File dir = Files.createTempDirectory("library").toFile();
         try {
-            // 模拟 cacheDir：两份副本 + 一份用户真实文件
             make(dir, "doc_aaaaaaaaaaaaaaaa.pdf");
             make(dir, "doc_bbbbbbbbbbbbbbbb.pdf");
-            make(dir, "真实用户文件.pdf");
-
-            String copyA = new File(dir, "doc_aaaaaaaaaaaaaaaa.pdf").getAbsolutePath();
-            String copyB = new File(dir, "doc_bbbbbbbbbbbbbbbb.pdf").getAbsolutePath();
-
-            // 当前书是副本 A：不该把副本 B 当成「下一卷」
-            File next = Util.siblingPdf(copyA, true);
-            check("副本之间不互相接续",
-                    next == null || !next.getAbsolutePath().equals(copyB));
-
-            // 也不能把「真实用户文件」当成副本 A 的下一卷（跨语义）
-            check("副本不会接到同目录的真实文件",
-                    next == null || !next.getAbsolutePath()
-                            .endsWith("真实用户文件.pdf"));
-
-            // 反向同理
-            check("副本反向也不接", Util.siblingPdf(copyA, false) == null);
+            File a = new File(dir, "doc_aaaaaaaaaaaaaaaa.pdf");
+            File b = new File(dir, "doc_bbbbbbbbbbbbbbbb.pdf");
+            check("外部同名原件可以接下一卷", b.equals(Util.siblingPdf(a.getAbsolutePath(), true)));
+            check("外部同名原件可以接上一卷", a.equals(Util.siblingPdf(b.getAbsolutePath(), false)));
         } finally {
             rm(dir);
         }
@@ -122,9 +105,9 @@ public class CacheCopyTest {
         check("失败路径删的是 tmp 不是 dst",
                 util.contains("deleteQuietly(tmp)"));
         check("siblingPdf 排除缓存副本",
-                util.contains("if (isCacheCopyName(n)) continue;"));
+                util.contains("Prefs.isTransientPath(f.getAbsolutePath())"));
         check("siblingPdf 对当前路径本身也判副本",
-                util.contains("if (isCacheCopyName(cur.getName())) return null;"));
+                util.contains("Prefs.isTransientPath(cur.getAbsolutePath())"));
     }
 
     // ==================== 工具 ====================

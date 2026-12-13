@@ -129,8 +129,17 @@ public class DocSwitchStateTest {
                 view.contains("if (seqAtOpen != openSeq)"));
         check("#2 位图回投时比对代际",
                 view.contains("if (genAtPost != renderGen)"));
-        check("#2 页比例回投时比对代际",
-                view.contains("if (genAtSubmit != renderGen) return;"));
+        int ratioStart = view.indexOf("private void submitRatioTask()");
+        String ratios = view.substring(ratioStart, view.indexOf("private void applyPendingPosition()", ratioStart));
+        check("#2 页比例属于文档，跳页不能取消本书唯一的比例任务",
+                ratios.contains("document != openSeq || engine != opened") && !ratios.contains("renderGen"));
+        check("#2 排版就绪前跳页会覆盖本次待恢复位置",
+                view.contains("if (!isPositionReady()) pendingRestore = new float[]{n, 0f}"));
+        check("#2 主线程不阻塞等引擎退出，渲染线程先释放旧引擎",
+                !view.contains(".join(") && !view.contains(".await(")
+                && view.contains("retiredEngines.addLast(engine)")
+                && view.contains("retired = retiredEngines.pollFirst()")
+                && view.contains("retired.close()"));
     }
 
     /**

@@ -73,6 +73,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     private boolean loaded = false;
     private boolean readToEnd;
     private AlertDialog volumeDialog;
+    private Thread volumeLookup;
     private ReaderFavorite favorite;
     private ReaderChromeLock chromeLock;
     private boolean barVisible = true;
@@ -135,10 +136,14 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         chromeLock = new ReaderChromeLock(findViewById(R.id.novel_root), b, cornerTextHeight(),
                 () -> setBarsVisible(!chromeLock.isLocked()));
         if (chromeLock.isLocked()) setBarsVisible(false);
-        applyBrightness();
         setupIntro();
 
         String saved = (b != null) ? b.getString(STATE_PATH) : null;
+        // 旧版状态也可能带已被清理的缓存副本。重新解析 URI，复用或重建缓存并恢复原书名。
+        if (saved != null && getIntent().getData() != null && Prefs.isTransientPath(saved)) {
+            openFromUri(getIntent().getData());
+            return;
+        }
         path = saved != null ? saved : Util.canonicalPath(getIntent().getStringExtra(EXTRA_PATH));
 
         // 🔴 外部打开（1.24.0 修）：manifest 给本页声明了 VIEW + text/plain +
@@ -166,7 +171,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
             finish();
             return;
         }
-        if (saved != null) {
+        if (saved != null && b.containsKey(STATE_CHAPTER)) {
             // 进程被回收后重建：直接回到上次的章与屏
             openBook(path, b.getInt(STATE_CHAPTER, 0), b.getInt(STATE_PAGE, 0),
                     b.getFloat(STATE_RATIO, 0f));
@@ -181,8 +186,11 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         chromeLock.save(out);
         // ⚠️ 必须有：PdfActivity 当年漏了这一步，进程被回收后回来会跳回第一本
         // （CHANGELOG「已知未修」第一条）。小说页从一开始就补上。
+        // 临时副本由原 URI 恢复。未绑定或未排版时保留文件身份，从持久进度续读，
+        // 避免把控件初始的第 0 章第 0 屏覆盖到真实进度上。
+        if (tempCopy != null && getIntent().getData() != null) return;
         out.putString(STATE_PATH, path);
-        if (view != null) {
+        if (loaded && view != null && view.pageCount() > 0 && stylePanel == null) {
             out.putInt(STATE_CHAPTER, view.chapter());
             out.putInt(STATE_PAGE, view.page());
             out.putFloat(STATE_RATIO, view.currentRatio());
@@ -330,10 +338,13 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     private void openBook(String p, int startChapter, int startPage, float ratio,
                           TxtNovelSource.Encoding encoding, boolean changed) {
         int generation = ++openGeneration;
+        volumeLookup = null;
         boolean switching = loaded && source != null && !p.equals(path);
         boolean keep = loaded && source != null && (changed || switching);
-        if (keep) savePosition();
-        if (switching) saveReadTime();
+        if (keep) {
+            savePosition();
+            saveReadTime();
+        }
         loaded = false;
         favorite.bind(null, Prefs.FAV_SCOPE_NOVEL);
         showLoading(true, "正在打开…");
@@ -358,9 +369,9 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
                     String message = fe == null || "null".equals(fe) ? "无法打开这个文件" : fe;
                     if (keep) {
                         loaded = true;
+                        if (readerResumed) resumeAt = System.currentTimeMillis();
                         favorite.bind(path, Prefs.FAV_SCOPE_NOVEL);
                         if (switching) {
-                            if (readerResumed) resumeAt = System.currentTimeMillis();
                             toast("无法打开 " + new File(target).getName());
                             return;
                         }
@@ -373,7 +384,6 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
                 if (switching) {
                     path = target;
                     titleOverride = null;
-                    if (readerResumed) resumeAt = System.currentTimeMillis();
                 }
                 if (changed) Prefs.setTxtEncoding(target, encoding);
                 bindBook(fs, target, startChapter, startPage, ratio);
@@ -401,6 +411,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         showLoading(true, "正在打开…");
         final int generation = ++openGeneration;
         final String inbound = getIntent().getType();
+        path = null;
         loaded = false;
         new Thread(() -> {
             String externalPath = LocalDocuments.path(uri, false);
@@ -412,7 +423,8 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
             runOnUiThread(() -> {
                 if (generation != openGeneration || isFinishing() || isDestroyed()) {
                     // When a newer request is active it may share the same cached URI. Cold-start cleanup handles orphans.
-                    if (!useOriginal && local != null && generation == openGeneration) Util.deleteQuietly(local);
+                    if (!useOriginal && local != null && generation == openGeneration && isFinishing())
+                        Util.deleteQuietly(local);
                     return;
                 }
                 showLoading(false, null);
@@ -538,7 +550,9 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         }
         loaded = false;
         source = s;
-        view.applyTextStyle(Prefs.effectiveNovelStyle(target));
+        applyBrightness();
+        appliedResumeStyle = Prefs.effectiveNovelStyle(target);
+        view.applyTextStyle(appliedResumeStyle);
         updateStatusBarInk();
         view.setHorizontal(Prefs.isNovelHorizontal());
         // 书名优先级见 displayTitle()：只在书名是缓存哈希时才用外部查到的原名
@@ -562,6 +576,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         // 「上次读到第 3 屏，重开却永远回到第 1 屏」。
         // savePosition / updateChrome 都以 loaded 为闸，这里顺序就是那道闸。
         loaded = true;
+        if (readerResumed) resumeAt = System.currentTimeMillis();
         favorite.bind(target, Prefs.FAV_SCOPE_NOVEL);
         savePosition();
         Prefs.markRead(target);
@@ -642,10 +657,13 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     }
 
     private void saveReadTime() {
-        if (!loaded || resumeAt <= 0) return;
-        long sec = (System.currentTimeMillis() - resumeAt) / 1000;
-        if (sec >= 1) Prefs.addReadSeconds(path, sec);
+        long start = resumeAt;
         resumeAt = 0;
+        if (!loaded || path == null || start <= 0) return;
+        long sec = Math.min(12 * 3600L, (System.currentTimeMillis() - start) / 1000);
+        if (sec < 1) return;
+        Prefs.addReadSeconds(path, sec);
+        Prefs.addReadingSpan(start, sec);
     }
 
     private void updateChrome() {
@@ -831,39 +849,56 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     private void continueAtBookEnd() {
         if (!readerResumed) return;
         confirmBookFinished();
-        File next = adjacentVolume(true);
-        if (next == null) return;
-        if (Prefs.isAutoNext()) {
-            switchVolume(next);
-            return;
-        }
-        String opened = path;
-        volumeDialog = ReaderDialogs.offerAutoNextVolume(this, next, () -> {
-            if (!readerResumed || !loaded || isFinishing() || isDestroyed() || !opened.equals(path)) return;
-            Prefs.setAutoNext(true);
-            switchVolume(next);
-        });
-    }
-
-    private File adjacentVolume(boolean forward) {
-        if (!loaded || (volumeDialog != null && volumeDialog.isShowing())) return null;
-        if (tempCopy != null) {
-            toast("请从书库打开原文件后再切换同目录文件");
-            return null;
-        }
-        File candidate = Util.siblingBook(path, forward, Prefs.SCOPE_NOVEL);
-        if (candidate == null) toast(forward ? "没有下一卷" : "没有上一卷");
-        return candidate;
+        findVolume(true, true);
     }
 
     private void confirmVolume(boolean forward) {
-        File candidate = adjacentVolume(forward);
-        if (candidate == null) return;
-        String direction = forward ? "下一卷" : "上一卷";
+        findVolume(forward, false);
+    }
+
+    private boolean canSwitchVolume(String opened) {
+        return readerResumed && loaded && !isFinishing() && !isDestroyed() && opened.equals(path);
+    }
+
+    private void findVolume(boolean forward, boolean atBookEnd) {
+        if (!readerResumed || !loaded || volumeLookup != null
+                || (volumeDialog != null && volumeDialog.isShowing())) return;
+        if (tempCopy != null) {
+            toast("请从书库打开原文件后再切换同目录文件");
+            return;
+        }
         String opened = path;
+        volumeLookup = new Thread(() -> {
+            Thread request = Thread.currentThread();
+            File candidate = Util.siblingBook(opened, forward, Prefs.SCOPE_NOVEL);
+            ui.post(() -> {
+                // 等待扫描时可能已离开、换书或回翻。过期结果不能接管当前阅读页。
+                if (request != volumeLookup) return;
+                volumeLookup = null;
+                if (!canSwitchVolume(opened) || stylePanel != null || (atBookEnd && !view.isAtEnd())) return;
+                if (candidate == null) {
+                    toast(forward ? "没有下一卷" : "没有上一卷");
+                } else if (!atBookEnd) {
+                    showVolumeConfirmation(opened, forward, candidate);
+                } else if (Prefs.isAutoNext()) {
+                    switchVolume(candidate);
+                } else {
+                    volumeDialog = ReaderDialogs.offerAutoNextVolume(this, candidate, () -> {
+                        if (!canSwitchVolume(opened) || !view.isAtEnd()) return;
+                        Prefs.setAutoNext(true);
+                        switchVolume(candidate);
+                    });
+                }
+            });
+        }, "novel-sibling");
+        volumeLookup.start();
+    }
+
+    private void showVolumeConfirmation(String opened, boolean forward, File candidate) {
+        String direction = forward ? "下一卷" : "上一卷";
         volumeDialog = AppDialogs.builder(this).setTitle(direction).setMessage(candidate.getName())
                 .setPositiveButton("打开", (d, w) -> {
-                    if (!loaded || !opened.equals(path)) return;
+                    if (!canSwitchVolume(opened)) return;
                     switchVolume(candidate);
                 }).setNegativeButton("取消", null).show();
     }
@@ -1307,7 +1342,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         // https://developer.android.com/develop/background-work/background-tasks/awake/screen-on
         int keepScreenOn = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
         if (Prefs.isKeepOn()) getWindow().addFlags(keepScreenOn); else getWindow().clearFlags(keepScreenOn);
-        resumeAt = System.currentTimeMillis();
+        resumeAt = loaded ? System.currentTimeMillis() : 0;
         if (loaded && view != null && stylePanel == null) {
             Prefs.NovelStyle latest = Prefs.effectiveNovelStyle(path);
             if (!latest.same(appliedResumeStyle)) {
@@ -1323,6 +1358,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     protected void onPause() {
         super.onPause();
         readerResumed = false;
+        volumeLookup = null;
         stopAuto();
         savePosition();
         saveReadTime();
@@ -1343,7 +1379,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         // 不删会一直堆在 cacheDir 里。只删「我们自己拷的那一个」，
         // 绝不碰用户原文件——判据是 tempCopy 这个字段本身。
         // 冷启动还有 Util.purgeStaleCacheCopies 兜「进程被杀没来得及删」的。
-        if (tempCopy != null) {
+        if (tempCopy != null && isFinishing()) {
             Util.deleteQuietly(tempCopy);
             tempCopy = null;
         }
@@ -1366,6 +1402,9 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         if (intent == null) return;
         if (stylePanel != null) stylePanel.dismiss();
         if (volumeDialog != null) volumeDialog.dismiss();
+        volumeLookup = null;
+        savePosition();
+        saveReadTime();
         setIntent(intent);
         stopAuto();
         // 换书前先清掉上一本留下的缓存副本（1.24.0）。

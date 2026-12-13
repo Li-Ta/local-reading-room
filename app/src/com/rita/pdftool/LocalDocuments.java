@@ -9,6 +9,23 @@ import java.io.File;
 
 final class LocalDocuments {
     private LocalDocuments() { }
+    static boolean comicMime(String mime) {
+        if (mime == null) return false;
+        switch (mime.split(";", 2)[0].trim().toLowerCase(java.util.Locale.ROOT)) {
+            case "application/zip":
+            case "application/x-zip-compressed":
+            case "application/x-cbz":
+            case "application/vnd.comicbook+zip":
+            case "application/x-7z-compressed":
+            case "application/x-rar-compressed":
+            case "application/vnd.rar":
+            case "application/x-cbr":
+            case "application/vnd.comicbook-rar":
+                return true;
+            default: return false;
+        }
+    }
+
     static String displayName(Context ctx, Uri uri) {
         try (android.database.Cursor cursor = ctx.getContentResolver().query(uri,
                 new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {

@@ -19,10 +19,9 @@ final class BookRelinkDialog {
         String path = LocalDocuments.path(uri, true);
         if (path == null) { activity.toast("请选择内部存储或 SD 卡上的实际书库目录"); return; }
         activity.toast("正在查找同名书籍…");
-        BackupFormat.Backup snapshot = Prefs.exportBackup();
         new Thread(() -> {
             try {
-                List<String> missing = BookRelink.missing(snapshot);
+                List<String> missing = BookRelink.missing(Prefs.exportBackup());
                 Map<String, List<File>> candidates = BookRelink.collect(new File(path), missing);
                 activity.runOnUiThread(() -> {
                     if (activity.isFinishing() || activity.isDestroyed()) return;

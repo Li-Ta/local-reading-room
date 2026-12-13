@@ -79,6 +79,9 @@ public class NovelTextView extends View {
     private boolean horizontal;
     private boolean bookEnd;
     private boolean pendingEnd;
+    // Keep source offsets until the first layout can map text and inline images to pages.
+    private int pendingCharacter = -1, pendingIllustration = -1, pendingPage = -1;
+    private float pendingRatio;
     private int scrollerY;
     private float lastTouchY;
     private final android.util.LruCache<Integer, NovelPagerLayout.Result> layouts =
@@ -258,6 +261,7 @@ public class NovelTextView extends View {
         page = 0;
         bookEnd = false;
         pendingEnd = false;
+        pendingCharacter = pendingIllustration = pendingPage = -1;
         stopAnimation();
         layout = layoutFor(chapter);
         if (layout == null) return;
@@ -302,11 +306,18 @@ public class NovelTextView extends View {
      * 而重排后屏的划分变了，必须先还原成字符位置）。
      */
     void seekToChar(int charOffset) {
-        seekDisplayChar(layout == null ? charOffset : layout.displayOffset(charOffset));
+        seekToPosition(charOffset, -1);
     }
 
     void seekToPosition(int character, int illustration) {
-        seekDisplayChar(layout == null ? character : layout.resumeOffset(character, illustration));
+        if (layout == null) {
+            pendingEnd = false;
+            pendingPage = -1;
+            pendingCharacter = Math.max(0, character);
+            pendingIllustration = illustration;
+            return;
+        }
+        seekDisplayChar(layout.resumeOffset(character, illustration));
     }
 
     int currentIllustration() {
@@ -339,10 +350,20 @@ public class NovelTextView extends View {
 
     /** 旧版屏号 + 页内比例，仅用于没有字符锚点的记录。 */
     void restore(int savedPage, float ratio) {
-        if (layout == null) return;
+        if (layout == null) {
+            pendingEnd = false;
+            pendingCharacter = pendingIllustration = -1;
+            pendingPage = Math.max(0, savedPage);
+            pendingRatio = ratio;
+            return;
+        }
+        seekDisplayChar(pageAnchor(savedPage, ratio));
+    }
+
+    private int pageAnchor(int savedPage, float ratio) {
         int p = Math.max(0, Math.min(pageCount() - 1, savedPage));
         NovelPagerLayout.Page pg = layout.pages.get(p);
-        seekDisplayChar(pg.start + Math.round(pg.length() * clamp01(ratio)));
+        return pg.start + Math.round(pg.length() * clamp01(ratio));
     }
 
     int currentChar() {
@@ -481,6 +502,9 @@ public class NovelTextView extends View {
         if (layout == null) { anchorChar = anchor; pendingEnd = end; return; }
         pendingEnd = false;
         // Only notify the reader once the final position is ready, so it never saves a transient anchor.
+        if (pendingCharacter >= 0) anchor = layout.resumeOffset(pendingCharacter, pendingIllustration);
+        else if (pendingPage >= 0) anchor = pageAnchor(pendingPage, pendingRatio);
+        pendingCharacter = pendingIllustration = pendingPage = -1;
         if (end) goToChapterEnd();
         else seekDisplayChar(anchor, lineFraction);
         if (listener != null) listener.onLayoutDone(pageCount());

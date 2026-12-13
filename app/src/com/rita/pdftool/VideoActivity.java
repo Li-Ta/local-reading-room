@@ -32,14 +32,6 @@ import com.rita.pdftool.VideoPlayback.Track;
 /** 内置播放器；不复制原文件，也不在后台继续播放。 */
 public final class VideoActivity extends Activity implements VideoPlayback.Listener {
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private final Runnable ticker = new Runnable() {
-        @Override public void run() {
-            savePreviewFrame();
-            if (foreground && retainHistory && !frameSaved && frameAttempts < 4 && settings != null && settings.thumbnails()) {
-                ui.postDelayed(this, 250);
-            }
-        }
-    };
     private static final int PICK_REPLACEMENT = 7301, PICK_REPLACEMENT_FOLDER = 7302;
     private static final java.util.concurrent.Executor DIRECTORY_IO = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "video-dir-io");
@@ -61,7 +53,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     private boolean retryPermission;
     private VideoPlayback playback;
     private VideoPlayback.State playbackState;
-    private boolean opening, playRequested, compact, surfaceReady;
+    private boolean opening, playRequested, compact, surfaceReady, waitingForPlay;
     private boolean portraitRequested;
     private FrameLayout frame;
     private VideoSwipeControls swipeControls;
@@ -197,7 +189,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         swipeHud.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         swipeHud.setVisibility(View.GONE);
         frame.addView(swipeHud, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
-        swipeControls = new VideoSwipeControls(this, swipeHud, () -> prepared && !locked,
+        swipeControls = new VideoSwipeControls(this, swipeHud, () -> (prepared || waitingForPlay) && !locked,
                 () -> brightness, value -> applyBrightness((float) value),
                 this::canSeek, () -> position, () -> duration, this::seek,
                 () -> ui.removeCallbacks(hideBars), this::scheduleHide, this::togglePlayback,
@@ -233,7 +225,6 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         top.addView(favorite, keyParams(false));
         if (landscape) top.addView(key("信息", "文件信息", false, this::showFileDetails), keyParams(false));
         episodeButton = key("选集", "上一集或下一集", false, this::episodeMenu);
-        episodeButton.setVisibility(View.GONE);
         top.addView(episodeButton, keyParams(false));
         trackButton = key("轨道", "音轨与字幕", false, this::trackMenu);
         trackButton.setVisibility(View.GONE);
@@ -426,6 +417,16 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         fitSurface();
     }
 
+    @Override public void onWaitingForPlay(VideoPlayback session) {
+        if (!current(session) || playRequested) return;
+        waitingForPlay = true;
+        opening = false;
+        ui.removeCallbacks(openTimeout);
+        message.setVisibility(View.GONE);
+        setChrome(true);
+        updateControls();
+    }
+
     @Override public void onState(VideoPlayback session, VideoPlayback.State state) {
         if (!foreground || !current(session) || completed) return;
         boolean wasPlaying = playing();
@@ -447,6 +448,9 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         duration = state.duration;
         updateTrackVisibility();
         updateControls();
+        // Every session publishes positions as it plays. Capture only after a real frame,
+        // including when preparation finished late or a new episode reused this Activity.
+        savePreviewFrame();
         if (wasPlaying != playing()) scheduleHide();
     }
 
@@ -509,7 +513,6 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
             if (playback != null) playback.play(playRequested);
             else if (!opening && !completed && (recoverButton.getVisibility() != View.VISIBLE || autoplay)) openPlayer();
             else startWhenReady();
-            ui.post(ticker);
             scheduleHide();
         }
     }
@@ -517,7 +520,6 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     @Override protected void onPause() {
         foreground = false;
         if (swipeControls != null) swipeControls.cancel();
-        ui.removeCallbacks(ticker);
         ui.removeCallbacks(hideBars);
         pendingAutoNext = false;
         if (prepared) { capturePosition(); store(); }
@@ -539,10 +541,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         setLocked(locked);
         if (!locked) setChrome(wasVisible);
         updateControls();
-        if (trackButton != null) {
-            boolean hasTracks = playbackState != null && (playbackState.audio.size() > 1 || !playbackState.subtitles.isEmpty());
-            trackButton.setVisibility(hasTracks ? View.VISIBLE : View.GONE);
-        }
+        updateTrackVisibility();
         fitSurface();
     }
 
@@ -564,7 +563,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     private void releasePlayer() {
         if (favoritePulse != null) favoritePulse.stop();
         ui.removeCallbacks(openTimeout);
-        opening = prepared = dragging = false;
+        opening = prepared = dragging = waitingForPlay = false;
         pendingSeekSerial = 0;
         VideoPlayback old = playback;
         playback = null;
@@ -613,8 +612,15 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     }
 
     private void togglePlayback() {
-        if (!foreground || locked || (!prepared && !completed)) return;
-        if (completed) {
+        if (!foreground || locked || (!prepared && !completed && !waitingForPlay)) return;
+        if (waitingForPlay) {
+            waitingForPlay = false;
+            opening = playRequested = true;
+            message.setText("正在加载视频…");
+            message.setVisibility(View.VISIBLE);
+            ui.postDelayed(openTimeout, 15000);
+            playback.play(true);
+        } else if (completed) {
             watchedToEnd = false;
             releasePlayer();
             autoplay = true;
@@ -668,14 +674,14 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
 
     private void updateControls() {
         boolean playing = playing();
-        play.setEnabled(prepared || completed);
+        play.setEnabled(prepared || completed || waitingForPlay);
         favorite.setEnabled(prepared);
         String label = prepared && playRequested && !completed ? "暂停" : completed ? "重播" : "播放";
         if (!TextUtils.equals(label, play.getContentDescription())) {
             play.setContentDescription(label);
             setKeyIcon(play, "暂停".equals(label) ? R.drawable.ic_pause : R.drawable.ic_play, true);
         }
-        playPulse.setVisibility((prepared && !playRequested) || completed ? View.VISIBLE : View.INVISIBLE);
+        playPulse.setVisibility((prepared && !playRequested) || completed || waitingForPlay ? View.VISIBLE : View.INVISIBLE);
         boolean canSeek = canSeek();
         timeline.setEnabled(canSeek);
         backTen.setEnabled(canSeek);
@@ -836,7 +842,6 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         Uri folder = parent, playing = uri;
         int sortMode = settings.sort();
         previous = next = null;
-        episodeButton.setVisibility(View.GONE);
         if (folder != null && folder.equals(playlistParent) && sortMode == playlistSort && playlist != null) {
             Uri[] cached = VideoDirectory.adjacentInList(playlist, playing);
             if (cached != null) {
@@ -844,7 +849,6 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
                 previous = cached[0];
                 next = cached[1];
                 updateEpisodeButtons();
-                episodeButton.setVisibility(previous != null || next != null ? View.VISIBLE : View.GONE);
                 return;
             }
         }
@@ -874,7 +878,6 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
                 previous = prev != null && !VideoHistory.same(uri, prev) ? prev : null;
                 next = following != null && !VideoHistory.same(uri, following) ? following : null;
                 updateEpisodeButtons();
-                episodeButton.setVisibility(previous != null || next != null ? View.VISIBLE : View.GONE);
                 if (pendingAutoNext && foreground && completed && next != null && settings.autoNext()) switchEpisode(next, true);
                 pendingAutoNext = false;
             });
@@ -883,6 +886,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
 
     private void updateEpisodeButtons() {
         if (previousButton == null || nextButton == null) return;
+        episodeButton.setVisibility(!loadingNeighbors && (previous != null || next != null) ? View.VISIBLE : View.GONE);
         previousButton.setEnabled(!locked && !loadingNeighbors && previous != null);
         nextButton.setEnabled(!locked && !loadingNeighbors && next != null);
         previousButton.setAlpha(previousButton.isEnabled() ? 1f : 0.35f);
@@ -910,7 +914,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
             labels.add("画面比例");
             actions.add(this::pickScaleMode);
         }
-        if (landscape || availableTracks(false).size() > 1 || !availableTracks(true).isEmpty()) {
+        if (hasTrackChoices()) {
             labels.add("音轨与字幕");
             actions.add(this::trackMenu);
         }
@@ -1059,8 +1063,12 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
                 : subtitle ? playbackState.subtitles : playbackState.audio;
     }
 
+    private boolean hasTrackChoices() {
+        return availableTracks(false).size() > 1 || !availableTracks(true).isEmpty();
+    }
+
     private void updateTrackVisibility() {
-        trackButton.setVisibility(availableTracks(false).size() > 1 || !availableTracks(true).isEmpty() ? View.VISIBLE : View.GONE);
+        trackButton.setVisibility(hasTrackChoices() ? View.VISIBLE : View.GONE);
     }
 
     private void trackMenu() {
@@ -1070,6 +1078,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
                     (d, i) -> pickTrack(i == 1, i == 1 ? subs : audio)).setNegativeButton("取消", null).show());
         } else if (audio.size() > 1) pickTrack(false, audio);
         else if (!subs.isEmpty()) pickTrack(true, subs);
+        else Toast.makeText(this, "当前视频没有可切换的音轨或字幕", Toast.LENGTH_SHORT).show();
     }
 
     private void pickTrack(boolean subtitle, java.util.List<Track> tracks) {

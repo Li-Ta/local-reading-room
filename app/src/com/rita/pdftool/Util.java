@@ -290,6 +290,15 @@ public class Util {
         return true;
     }
 
+    /** 跨设备导入时，原手机可能使用了另一个 Android 用户编号。 */
+    static boolean isPrivateCopy(File file, File cacheDir) {
+        File parent = file.getParentFile();
+        if (parent == null || !isCacheCopyName(file.getName())) return false;
+        if (parent.equals(cacheDir)) return true;
+        String dir = parent.getPath().replace(File.separatorChar, '/');
+        return dir.matches("/data/(data|user/[0-9]+)/com\\.rita\\.pdftool/cache");
+    }
+
     /** 扫描进度回调：已扫到多少文件、多少个目录、当前在哪个目录 */
     public interface ScanProgress {
         void onProgress(int files, int dirs, String currentDir);
@@ -383,6 +392,7 @@ public class Util {
             if (!Prefs.isExcluded(root.getAbsolutePath(), scope))
                 walkMode(root, 0, maxDepth, maxCount, out, cb, counters, scope, custom, null);
         }
+        if (!wasCancelled(cb)) Prefs.recoverLibraryPaths(out);
         sortByFolderAndName(out);
         return java.util.Collections.unmodifiableList(out);
     }
@@ -403,6 +413,20 @@ public class Util {
             }
         }
         return new ArrayList<>(roots);
+    }
+
+    /** 在后台处理用户已逐项确认的普通书籍文件；拒绝目录和其他格式。 */
+    static java.util.Set<String> deleteSelectedBooks(List<String> paths, int scope) {
+        java.util.Set<String> removed = new java.util.LinkedHashSet<>();
+        for (String path : paths) {
+            File file = new File(path);
+            if (!(scope == Prefs.SCOPE_PDF ? isPdfName(file.getName())
+                    : scope == Prefs.SCOPE_NOVEL && isNovelName(file.getName()))) continue;
+            try {
+                if (file.isFile() && file.delete()) removed.add(path);
+            } catch (SecurityException ignored) { /* 只记录成功的删除 */ }
+        }
+        return removed;
     }
 
     /** Video uses the same filesystem walker as books, with its own extension filter. */
@@ -502,7 +526,7 @@ public class Util {
         if (list == null || list.size() < 2) return;
         if (mode == 1) {
             java.util.IdentityHashMap<File, Long> keys = new java.util.IdentityHashMap<>(list.size() * 2);
-            for (File f : list) keys.put(f, f.length());
+            for (File f : list) keys.put(f, f.isDirectory() ? ImageFolder.sortBytes(f) : f.length());
             list.sort((a, b) -> {
                 int c = Long.compare(keys.get(b), keys.get(a));
                 return c != 0 ? c : naturalCompare(a.getName(), b.getName());
@@ -610,19 +634,8 @@ public class Util {
             File dir = cur.getParentFile();
             if (dir == null) return books;
 
-            // 🔴 cacheDir 里没有「书」，只有我们自己拷的临时副本（1.10.1 修）。
-            //
-            // 从文件管理器/微信打开 PDF 时，copyToCache 会把它复制成
-            // getCacheDir()/doc_<16位hex>.pdf，然后 path 就指向那个副本。
-            // 若不加判断，读到末页时这里会把**另一份 doc_*.pdf 副本**
-            // 当成「下一卷」—— 那是用户之前从别处打开的另一本书，毫无关系。
-            // 后果：莫名其妙跳到一本无关的书，而且进度/时长/最近记录
-            // 都记在一条随时会被 purgeStaleCacheCopies 删掉的缓存路径上。
-            //
-            // 判据用「文件名是我们自己的 doc_<16hex>.pdf 命名」，
-            // 而不是「path 在 cacheDir 下」—— 后者会误伤用户自己放进
-            // 缓存目录的合法文件（虽然罕见），前者更精确。
-            if (isCacheCopyName(cur.getName())) return books;
+            // 临时副本目录中的其他文件和当前书没有关联。外部同名书籍仍可接卷。
+            if (Prefs.isTransientPath(cur.getAbsolutePath())) return books;
 
             File[] kids = dir.listFiles();
             if (kids == null || kids.length == 0) return books;
@@ -630,7 +643,7 @@ public class Util {
             for (File f : kids) {
                 String n = f.getName();
                 if (n.startsWith(".")) continue;
-                if (isCacheCopyName(n)) continue;
+                if (Prefs.isTransientPath(f.getAbsolutePath())) continue;
                 boolean valid = scope == Prefs.SCOPE_COMIC
                         ? (f.isFile() && isComicContainerName(n)) || ImageFolder.isComicFolder(f)
                         : f.isFile() && (scope == Prefs.SCOPE_NOVEL ? isNovelName(n) : isPdfName(n));
@@ -648,7 +661,6 @@ public class Util {
         if (path == null) return null;
         try {
             File cur = new File(path);
-            if (isCacheCopyName(cur.getName())) return null;
             List<File> books = listSiblingBooks(path, scope, sortMode, visible);
             if (books.size() < 2) return null;
 
@@ -864,6 +876,7 @@ public class Util {
         File[] kids = dir.listFiles();
         if (kids == null) return;
         int images = 0;
+        long imageBytes = 0;
         for (File f : kids) {
             if (out.size() >= maxCount) return;
             if (cb != null && cb.cancelled()) return;
@@ -891,7 +904,10 @@ public class Util {
             } else if (matches != null) {
                 out.add(f);
             } else if (mode == SCAN_MODE_COMIC) {
-                if (ImageFolder.isImageName(name)) images++;
+                if (ImageFolder.isImageName(name) && f.isFile()) {
+                    images++;
+                    imageBytes += f.length();
+                }
                 if (isComicContainerName(name)) {
                     out.add(f);
                     // 文件级别的进度也要报（大目录可能一层就上千个文件）
@@ -925,6 +941,7 @@ public class Util {
                 && !ImageFolder.isSystemMediaDir(dir.getName())
                 && !new File(dir, ".nomedia").exists()) {
             out.add(dir);
+            ImageFolder.rememberBytes(dir, imageBytes);
             if (cb != null) cb.onImageFolder(dir, images);
         }
     }

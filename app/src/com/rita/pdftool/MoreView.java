@@ -329,7 +329,7 @@ public class MoreView extends LinearLayout {
                                     .setNegativeButton("取消", null).show();
                         }),
                         detailRow(R.drawable.ic_media_video, "重新关联视频", "逐条选文件或批量核对目录",
-                                new VideoBackup(ctx).pending().size() + " 条待关联", v -> ((MainActivity) ctx).showVideoRelink()),
+                                new VideoBackup(ctx).pendingSummary(), v -> ((MainActivity) ctx).showVideoRelink()),
                         detailRow(R.drawable.ic_delete, "清空阅读记录", "清除最近、阅读进度与时长", "", v -> confirmClear()));
                 addGroup("阅读统计", clickRow("阅读统计", todayStatLabel(), v -> showReadStats()));
                 break;
@@ -807,7 +807,18 @@ public class MoreView extends LinearLayout {
         host.toast("正在整理备份…");
         new Thread(() -> {
             try {
-                org.json.JSONObject payloadObject = new org.json.JSONObject(BackupFormat.toJson(Prefs.exportBackup(), appName));
+                android.content.Context app = host.getApplicationContext();
+                for (String kind : new String[]{"pdf", "comic", "novel"}) {
+                    ScanCache.Snapshot snap = ScanCache.load(app, kind);
+                    if (snap != null) Prefs.recoverLibraryPaths(snap.files);
+                }
+                java.util.List<java.io.File> pins = new java.util.ArrayList<>();
+                for (HomeResumePins.Pin pin : new HomeResumePins(app).entries()) {
+                    if (pin.path != null && !pin.path.isEmpty()) pins.add(new java.io.File(pin.path));
+                }
+                Prefs.recoverLibraryPaths(pins);
+                BackupFormat.Backup backup = Prefs.exportBackup();
+                org.json.JSONObject payloadObject = new org.json.JSONObject(BackupFormat.toJson(backup, appName));
                 payloadObject.put("video", new VideoBackup(host.getApplicationContext()).exportData());
                 String payload = payloadObject.toString(2);
                 if (payload.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 8 * 1024 * 1024)
@@ -820,7 +831,14 @@ public class MoreView extends LinearLayout {
                     i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
                     i.setType("application/json");
                     i.putExtra(android.content.Intent.EXTRA_TITLE, name);
-                    host.requestBackup(MainActivity.REQ_BACKUP_SAVE, i, payload);
+                    if (backup.unresolvedRecords > 0) {
+                        AppDialogs.builder(host).setTitle("部分旧版记录缺少路径")
+                                .setMessage("有 " + backup.unresolvedRecords
+                                        + " 条旧版记录缺少原路径，无法导出。可先刷新各书库后再试，也可以只导出其余记录。")
+                                .setNegativeButton("取消", null)
+                                .setPositiveButton("导出其余记录", (d, w) ->
+                                        host.requestBackup(MainActivity.REQ_BACKUP_SAVE, i, payload)).show();
+                    } else host.requestBackup(MainActivity.REQ_BACKUP_SAVE, i, payload);
                 });
             } catch (Exception error) {
                 host.runOnUiThread(() -> {
@@ -1472,10 +1490,8 @@ public class MoreView extends LinearLayout {
     private void confirmPruneOrphans() {
         AppDialogs.builder(ctx)
                 .setTitle("清理已删除书的记录")
-                .setMessage("会删掉「书已经不在了」的阅读进度、阅读时长、"
-                        + "按书设置的阅读模式/亮度。\n\n"
-                        + "⚠️ 会保留三类最近、三类收藏、首页固定项以及仍存在文件的记录；"
-                        + "所有原书文件会保留。")
+                .setMessage("只清理能确认已删除的书籍记录，包括进度、时长和单书设置。不会删除书籍文件。\n\n"
+                        + "保留最近、收藏、首页固定项，以及缺少原路径、权限不足或目录无法访问的记录。")
                 .setPositiveButton("清理", (d, w) -> {
                     MainActivity host = (MainActivity) ctx;
                     new Thread(() -> {

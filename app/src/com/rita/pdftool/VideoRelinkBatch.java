@@ -33,17 +33,17 @@ final class VideoRelinkBatch {
     }
 
     static void show(MainActivity host, Uri tree) {
-        VideoBackup backup = new VideoBackup(host);
-        Map<String, VideoBackup.Record> pending = backup.pending();
-        if (pending.isEmpty()) { host.showVideoRelink(); return; }
+        VideoBackup backup = new VideoBackup(host.getApplicationContext());
         android.app.AlertDialog progress = AppDialogs.builder(host).setTitle("正在查找视频")
                 .setMessage("只扫描刚才选择的目录，尚未修改记录。")
                 .setNegativeButton("取消", null).show();
         java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
         progress.setOnDismissListener(d -> cancelled.set(true));
         new Thread(() -> {
+            Map<String, VideoBackup.Record> pending = backup.pending();
             Map<String, List<Candidate>> matches;
-            try { matches = collect(host.getApplicationContext(), tree, pending, cancelled::get); }
+            try { matches = pending.isEmpty() ? Collections.emptyMap()
+                    : collect(host.getApplicationContext(), tree, pending, cancelled::get); }
             catch (IOException | RuntimeException e) {
                 host.runOnUiThread(() -> {
                     if (!cancelled.get() && !host.isFinishing() && !host.isDestroyed()) {
@@ -55,6 +55,7 @@ final class VideoRelinkBatch {
             host.runOnUiThread(() -> {
                 if (cancelled.get() || host.isFinishing() || host.isDestroyed()) return;
                 progress.dismiss();
+                if (pending.isEmpty()) { host.showVideoRelink(); return; }
                 new VideoRelinkBatch(host, backup, pending, matches).review();
             });
         }, "video-backup-candidates").start();
@@ -174,14 +175,12 @@ final class VideoRelinkBatch {
                 .setMultiChoiceItems(labels, checked, (d, i, value) -> checked[i] = value)
                 .setNegativeButton("返回", (d,w) -> review())
                 .setPositiveButton("关联已选", (d,w) -> {
-                    int done = 0, failed = 0;
+                    Map<String, Candidate> selected = new LinkedHashMap<>();
                     for (int i = 0; i < checked.length; i++) if (checked[i]) {
                         String key = keys.get(i);
-                        if (link(key, matches.get(key).get(0))) done++; else failed++;
+                        selected.put(key, matches.get(key).get(0));
                     }
-                    if (done > 0) host.onVideoBackupLinked();
-                    host.toast("已关联 " + done + " 条" + (failed > 0 ? "，未关联 " + failed + " 条" : ""));
-                    review();
+                    link(selected);
                 }).show();
     }
 
@@ -198,11 +197,7 @@ final class VideoRelinkBatch {
                     .setItems(choices, (dialog,n) -> AppDialogs.builder(host).setTitle("确认关联这条记录？")
                             .setMessage(describe(key, options.get(n)) + "\n\n只恢复记录，不会修改原文件。")
                             .setNegativeButton("返回", (c,w) -> review())
-                            .setPositiveButton("确认关联", (c,w) -> {
-                                boolean linked = link(key, options.get(n));
-                                if (linked) host.onVideoBackupLinked();
-                                host.toast(linked ? "已恢复视频记录" : "关联失败，记录仍保留"); review();
-                            }).show())
+                            .setPositiveButton("确认关联", (c,w) -> link(Collections.singletonMap(key, options.get(n)))).show())
                     .setNegativeButton("返回", (c,w) -> review()).show();
         }).setNegativeButton("返回", (d,w) -> review()).show();
     }
@@ -216,12 +211,36 @@ final class VideoRelinkBatch {
     private static String size(long n) { return n < 0 ? "未知" : Util.size(n); }
     private static String time(long n) { return n <= 0 ? "未知" : VideoHistory.time((int) Math.min(Integer.MAX_VALUE, n)); }
 
-    private boolean link(String key, Candidate c) {
-        if (used.contains(c.file.uri)) return false;
-        try {
-            if (!backup.link(key, c.file.uri, c.parent, c.file.name)) return false;
-            used.add(c.file.uri); pending.remove(key); matches.remove(key);
-            return true;
-        } catch (org.json.JSONException | RuntimeException ignored) { return false; }
+    private void link(Map<String, Candidate> selected) {
+        if (selected.isEmpty()) { review(); return; }
+        Map<String, VideoBackup.Link> request = new LinkedHashMap<>();
+        for (Map.Entry<String, Candidate> e : selected.entrySet()) {
+            Candidate c = e.getValue();
+            if (!used.contains(c.file.uri))
+                request.put(e.getKey(), new VideoBackup.Link(c.file.uri, c.parent, c.file.name));
+        }
+        android.app.AlertDialog progress = AppDialogs.builder(host).setTitle("正在恢复视频记录")
+                .setMessage("正在核对 " + selected.size() + " 条记录的读取权限…")
+                .setCancelable(false).show();
+        new Thread(() -> {
+            Set<String> restored;
+            try { restored = backup.linkAll(request); }
+            catch (org.json.JSONException | RuntimeException error) { restored = Collections.emptySet(); }
+            Set<String> done = restored;
+            host.runOnUiThread(() -> {
+                if (host.isDestroyed() || host.isFinishing()) return;
+                progress.dismiss();
+                for (String key : done) {
+                    used.add(request.get(key).video);
+                    pending.remove(key);
+                    matches.remove(key);
+                }
+                if (!done.isEmpty()) host.onVideoBackupLinked();
+                int failed = selected.size() - done.size();
+                host.toast("已关联 " + done.size() + " 条，未关联 " + failed + " 条"
+                        + (failed > 0 ? "。未成功的记录仍保留，请检查读取权限或最近记录容量" : ""));
+                if (!pending.isEmpty()) review();
+            });
+        }, "video-backup-restore").start();
     }
 }

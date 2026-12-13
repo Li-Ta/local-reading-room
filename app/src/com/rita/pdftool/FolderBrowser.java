@@ -54,6 +54,7 @@ public class FolderBrowser extends FrameLayout {
     private final Set<String> selected = new LinkedHashSet<>();
     /** 多选只列当前范围内的 PDF 文件，不把目录本身当成删除对象。 */
     private List<File> selectionBooks;
+    private boolean deleting;
     private boolean gridMode = Prefs.isPdfAllGrid();
     private boolean autoEnteredRoot;
     private String searchQuery = "";
@@ -162,7 +163,7 @@ public class FolderBrowser extends FrameLayout {
     }
 
     private void enterSelection() {
-        if (selectionBooks != null) return;
+        if (selectionBooks != null || deleting) return;
         List<File> books = expandedSeries != null ? expandedSeries.files
                 : path.isEmpty() ? all : path.get(path.size() - 1).files;
         if (!searchQuery.isEmpty()) books = searchResults();
@@ -224,28 +225,32 @@ public class FolderBrowser extends FrameLayout {
     }
 
     private void deleteBooks(List<String> targets) {
-        Set<String> removed = new LinkedHashSet<>();
-        for (String path : targets) {
-            File file = new File(path);
-            if (!Util.isPdfName(file.getName()) || !file.isFile() || !file.delete()) continue;
-            removed.add(path);
-            Prefs.removeProgress(path);
-            Prefs.unmarkRead(path);
-        }
+        if (deleting) return;
+        deleting = true;
+        int epoch = ScanCache.rootEpoch(Prefs.SCOPE_PDF);
         exitSelection();
-        if (!removed.isEmpty()) {
-            FileStatCache.invalidateAll(removed);
-            HomeView.removeRecentRecords(removed);
-            List<File> remaining = new ArrayList<>(all);
-            remaining.removeIf(f -> removed.contains(f.getAbsolutePath()));
-            all = remaining;
-            HomeView.updatePdfCache(ctx, remaining);
-            libRoot = PdfGrouping.scanDisplayRoot(all, Prefs.scanRoot(Prefs.SCOPE_PDF),
-                new File(Util.canonicalPath(android.os.Environment.getExternalStorageDirectory().getAbsolutePath())));
-            reloadFiles();
-        }
-        int failed = targets.size() - removed.size();
-        toast("已删除 " + removed.size() + " 本" + (failed == 0 ? "" : "，失败 " + failed + " 本"));
+        toast("正在删除所选 PDF…");
+        new Thread(() -> {
+            Set<String> removed = Util.deleteSelectedBooks(targets, Prefs.SCOPE_PDF);
+            ((MainActivity) ctx).runOnUiThread(() -> {
+                deleting = false;
+                Prefs.clearDeletedProgress(Prefs.SCOPE_PDF, removed);
+                FileStatCache.invalidateAll(removed);
+                if (epoch != ScanCache.rootEpoch(Prefs.SCOPE_PDF)) return;
+                if (!isAttachedToWindow()) {
+                    if (!removed.isEmpty()) HomeView.clearCache();
+                    return;
+                }
+                if (!removed.isEmpty()) {
+                    List<File> remaining = new ArrayList<>(all);
+                    remaining.removeIf(f -> removed.contains(f.getAbsolutePath()));
+                    HomeView.updatePdfCache(ctx, remaining);
+                    replaceFiles(remaining);
+                }
+                int failed = targets.size() - removed.size();
+                toast("已删除 " + removed.size() + " 本" + (failed == 0 ? "" : "，失败 " + failed + " 本"));
+            });
+        }, "pdf-delete").start();
     }
 
     /** 只换数据，不换工具栏；目录消失才回退，搜索词和排布保持原状。 */
@@ -438,13 +443,7 @@ public class FolderBrowser extends FrameLayout {
                     if (w == 0) {
                         showSeriesFiles(s);
                     } else {
-                        // 把该系列每本都写一条「读到最后一页」的进度
-                        for (File f : s.files) {
-                            String p = f.getAbsolutePath();
-                            Prefs.Progress old = Prefs.getProgress(p);
-                            int total = (old != null && old.total > 0) ? old.total : 1;
-                            Prefs.setProgress(p, total - 1, total, 0f);
-                        }
+                        Prefs.markPdfsFinished(s.files);
                         ((MainActivity) ctx).toast("已把 " + s.files.size() + " 本标为已读");
                         render();
                     }
@@ -777,12 +776,7 @@ public class FolderBrowser extends FrameLayout {
                                 Prefs.unmarkRead(filePath);
                                 toast("已取消已读标记");
                             } else {
-                                // total 未知时按 1 页写：与系列菜单的兜底一致，
-                                // 下次真打开会按真实页数覆盖
-                                int total = (cur != null && cur.total > 0) ? cur.total : 1;
-                                Prefs.setProgress(filePath, total - 1, total, 0f);
-                                // 1.22.0：补「已读」标记，消除「新」角标
-                                Prefs.markRead(filePath);
+                                Prefs.markPdfsFinished(java.util.Collections.singletonList(f));
                                 toast("已标为已读");
                             }
                             // 筛选态下这个条目可能要从列表里消失；

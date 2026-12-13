@@ -791,7 +791,8 @@ final class EpubNovelSource extends NovelSource {
         if (hit != null) return hit;
         // 百分号编码（%20 之类）
         try {
-            String dec = java.net.URLDecoder.decode(p, "UTF-8");
+            // href 是归档内路径。URLDecoder 默认按表单处理，需保留字面加号。
+            String dec = java.net.URLDecoder.decode(p.replace("+", "%2B"), "UTF-8");
             String d2 = index.get(dec.toLowerCase(java.util.Locale.US));
             if (d2 != null) return d2;
         } catch (Throwable ignored) { }

@@ -93,10 +93,12 @@ public class PdfActivity extends BaseActivity
      * 反复用外部打开能堆到 GB 级（只等系统低存储时才被回收）。
      */
     private String tempCopy = null;
-    private static final String STATE_READ_ORDER_DIR = "read_order_dir";
-    private static final String STATE_READ_ORDER_LIST = "read_order_list";
-    private String readOrderDir;
+    private static final String STATE_READ_ORDER_KEY = "read_order_key";
+    private String readOrderDir, readOrderKey;
     private java.util.ArrayList<String> readOrderSnapshot;
+    private int openRequest, volumeRequest;
+    private boolean comicDocument, locatingVolume;
+    private android.app.AlertDialog locatingDialog;
 
     /** 上下栏自动收起的延时（毫秒）；0 表示不自动收 */
     private long barAutoHideMs() {
@@ -187,6 +189,7 @@ public class PdfActivity extends BaseActivity
     @Override
     protected void onPause() {
         super.onPause();
+        cancelVolumeSearch();
         cancelAutoHide();
         // 浮动提示条跟着页面一起退场（1.14.5）：留着一个 ui.postDelayed
         // 在后台到点执行，虽然不会崩，但会对着已经不可见的窗口做动画。
@@ -294,6 +297,9 @@ public class PdfActivity extends BaseActivity
             public void onLoaded(int total) {
                 // 🔴 新文档的页数已经就绪 → 从这一刻起 position 才有意义
                 // （与 openResolved 里那句 progressWritable = false 配对）。
+                // The engine can recognize comics by file header even when the provider says PDF.
+                comicDocument = pdfView.isComicEngine();
+                pdfView.setRtlPage(comicDocument ? Prefs.getComicRtlFor(path) : Prefs.isRtlPage());
                 progressWritable = true;
                 if (Debug.ON) Debug.log("onLoaded: total=" + total
                         + " ready=" + pdfView.isPositionReady()
@@ -439,14 +445,7 @@ public class PdfActivity extends BaseActivity
                     toast("已到首页");
                     return;
                 }
-                if (isComicDocument()) { confirmSiblingVolume(false); return; }
-                File prev = adjacentVolume(false);
-                if (prev == null) {
-                    toast("已经是第一本了");
-                    return;
-                }
-                toast("回到上一卷：" + prev.getName());
-                switchVolume(prev);
+                requestVolume(false, isComicDocument());
             }
 
             /**
@@ -521,13 +520,12 @@ public class PdfActivity extends BaseActivity
         // 所以这里用 bundle 里记下的 path 覆盖 Intent 的值，页码交给
         // openResolved() 里既有的 Prefs.getProgress() 恢复，不重复一套逻辑。
         if (b != null) {
-            readOrderDir = b.getString(STATE_READ_ORDER_DIR);
-            readOrderSnapshot = b.getStringArrayList(STATE_READ_ORDER_LIST);
+            readOrderKey = b.getString(STATE_READ_ORDER_KEY);
             String savedPath = b.getString(STATE_PATH);
             if (savedPath != null && !savedPath.isEmpty()) {
                 // 临时副本可能已被系统清掉，别用一份不存在的路径盖掉 Intent 里
                 // 那份还能打开的——不如让它走下面的「文件不存在」判断。
-                if (new File(savedPath).isFile()) {
+                if (new File(savedPath).exists()) { // PdfEngine also validates image directories.
                     path = savedPath;
                 }
             }
@@ -601,7 +599,8 @@ public class PdfActivity extends BaseActivity
      */
     private void openFromUri(final Uri uri) {
         toast("正在打开…");
-        boolean pickedComic = getIntent().getBooleanExtra("pickedComic", false);
+        boolean pickedComic = getIntent().getBooleanExtra("pickedComic", false)
+                || LocalDocuments.comicMime(getIntent().getType());
         new Thread(() -> {
             String externalPath = LocalDocuments.path(uri, false);
             File original = externalPath == null ? null : new File(externalPath);
@@ -609,6 +608,11 @@ public class PdfActivity extends BaseActivity
             boolean useOriginal = original != null && Util.isSupportedName(original.getName())
                     && original.isFile() && original.canRead();
             boolean comic = pickedComic || Util.isComicContainerName(uri.getLastPathSegment());
+            if (!useOriginal && !comic) {
+                comic = Util.isComicContainerName(LocalDocuments.displayName(this, uri));
+                if (!comic) try { comic = LocalDocuments.comicMime(getContentResolver().getType(uri)); }
+                catch (RuntimeException ignored) { }
+            }
             final String local = useOriginal ? externalPath
                     : Util.copyToCache(PdfActivity.this, uri, comic ? ".cbz" : ".pdf");
             // 私有缓存副本仍由阅读器负责清理；绝不认领外部原件。
@@ -639,7 +643,8 @@ public class PdfActivity extends BaseActivity
         }
         // 解析是异步的（1.14.10 / H2）：先把加载层亮出来，别让用户对着黑屏等
         showLoading();
-        captureReadOrderSnapshot(p);
+        cancelVolumeSearch();
+        comicDocument = Util.isComicContainerName(p) || new File(p).isDirectory();
         if (Debug.ON) Debug.log("opening: " + p);
 
         // ⚠️ 换文档时必须重置「上一本」留下的保存去重状态（1.9.8 修）。
@@ -692,8 +697,11 @@ public class PdfActivity extends BaseActivity
         // 所以 readStartMs 一直累计。原来只在 onPause 里用「当时的 path」记账，
         // 结果第 1 本读的 10 分钟会全算到第 2 本头上，第 1 本显示 0 分钟。
         // 现在换书前先把这段时长记给**旧的那本**，再重新开始计时。
-        settleReadSeconds();
+        if (readStartMs > 0) settleReadSeconds();
+        prepareReadOrder(p, ++openRequest);
+    }
 
+    private void openPreparedDocument(String p) {
         // ⚠️ 按文档的阅读模式/亮度必须在这里应用，不能在 onCreate 里。
         // 从外部 Uri 打开时路径要等后台拷贝完才确定，onCreate 那一刻 path 还是 null，
         // 拿 null 去查「这本书上次的模式」必然是空的。
@@ -980,8 +988,7 @@ public class PdfActivity extends BaseActivity
                 if (!fromUser) return;                    // 代码设的不算
                 int total = pdfView.getPageCount();
                 if (total <= 1) return;
-                int page = Math.round(value / 1000f * (total - 1));
-                page = Math.max(0, Math.min(total - 1, page));
+                int page = ReaderProgress.page(value, total);
                 if (page == lastDragPage) return;         // 同页不重复触发 beginJump 与动画
                 lastDragPage = page;
                 pdfView.goPage(page);
@@ -1006,6 +1013,7 @@ public class PdfActivity extends BaseActivity
             }
             @Override public void onStopTrackingTouch(android.widget.SeekBar s) {
                 draggingProgress = false;
+                refreshProgressUi();
                 savePosition();
                 // 松手后页码浮条再留 700ms（1.14.5）：手指刚抬起时眼睛还没
                 // 落到目标页上，立刻撤掉会让人来不及确认「是不是这一页」。
@@ -1027,8 +1035,7 @@ public class PdfActivity extends BaseActivity
         if (progressBar != null && !draggingProgress) {
             float[] pos = pdfView.getPosition();
             int page = Math.max(0, Math.min(total - 1, (int) pos[0]));
-            int v = Math.round((page + pos[1]) / Math.max(1, total) * 1000f);
-            progressBar.setProgress(Math.max(0, Math.min(1000, v)));
+            progressBar.setProgress(ReaderProgress.value(page, pos[1], total, pdfView.isVertical()));
         }
         int pct = pdfView.getOverallPercent();
         if (overallProgress != null) overallProgress.easeTo(pct / 100f);
@@ -1606,80 +1613,133 @@ public class PdfActivity extends BaseActivity
     }
 
     boolean isComicDocument() {
-        return path != null && (Util.isComicContainerName(path) || new File(path).isDirectory());
+        return comicDocument;
     }
 
-    private void captureReadOrderSnapshot(String targetPath) {
-        if (targetPath == null || isOurCacheCopy(targetPath)
-                || Util.isComicContainerName(targetPath) || new File(targetPath).isDirectory()
-                || Prefs.getSortMode() != Prefs.SORT_READ) {
-            readOrderDir = null;
+    // Capture the previous order before onLoaded writes the new last-open timestamp.
+    private void prepareReadOrder(String p, int request) {
+        String dir = new File(p).getParent();
+        if (dir == null || isOurCacheCopy(p) || comicDocument || Prefs.getSortMode() != Prefs.SORT_READ) {
+            readOrderDir = readOrderKey = null;
             readOrderSnapshot = null;
+            openPreparedDocument(p);
             return;
         }
-        File dir = new File(targetPath).getParentFile();
-        String dirPath = dir == null ? null : dir.getAbsolutePath();
-        if (dirPath == null) {
-            readOrderDir = null;
-            readOrderSnapshot = null;
+        if (dir.equals(readOrderDir) && readOrderSnapshot != null) {
+            openPreparedDocument(p);
             return;
         }
-        if (dirPath.equals(readOrderDir) && readOrderSnapshot != null) return;
-        java.util.List<File> ordered = Util.listSiblingBooks(targetPath, Prefs.SCOPE_PDF, Prefs.SORT_READ,
-                file -> !Prefs.isExcluded(file.getAbsolutePath(), Prefs.SCOPE_PDF));
-        java.util.ArrayList<String> snapshot = new java.util.ArrayList<>(ordered.size());
-        for (File file : ordered) snapshot.add(file.getAbsolutePath());
-        readOrderDir = dirPath;
-        readOrderSnapshot = snapshot;
-    }
-
-    private File adjacentVolume(boolean forward) {
-        if (!isComicDocument() && Prefs.getSortMode() == Prefs.SORT_READ
-                && readOrderSnapshot != null && !readOrderSnapshot.isEmpty()) {
-            File candidate = Util.siblingFromSnapshot(readOrderSnapshot, path, forward,
-                    file -> !Prefs.isExcluded(file.getAbsolutePath(), Prefs.SCOPE_PDF));
-            if (candidate != null || (path != null && readOrderSnapshot.contains(new File(path).getAbsolutePath()))) {
-                return candidate;
+        String savedKey = readOrderKey;
+        new Thread(() -> {
+            File cache = getCacheDir();
+            java.util.ArrayList<String> snapshot = ReadOrderStore.load(cache, dir, savedKey);
+            String key = savedKey;
+            if (snapshot == null || !snapshot.contains(p)) {
+                java.util.List<File> ordered = Util.listSiblingBooks(p, Prefs.SCOPE_PDF, Prefs.SORT_READ,
+                        file -> !Prefs.isExcluded(file.getAbsolutePath(), Prefs.SCOPE_PDF));
+                snapshot = new java.util.ArrayList<>(ordered.size());
+                for (File file : ordered) snapshot.add(file.getAbsolutePath());
+                key = ReadOrderStore.save(cache, dir, snapshot);
             }
-        }
-        return Util.siblingBook(path, forward, isComicDocument() ? Prefs.SCOPE_COMIC : Prefs.SCOPE_PDF);
+            String resultKey = key;
+            java.util.ArrayList<String> result = snapshot;
+            runOnUiThread(() -> {
+                if (request != openRequest || !p.equals(path) || isFinishing() || isDestroyed()) return;
+                readOrderDir = dir;
+                readOrderKey = resultKey;
+                readOrderSnapshot = result;
+                openPreparedDocument(p);
+            });
+        }, "pdf-read-order").start();
     }
 
-    private void openNextVolume() {
-        if (readStartMs <= 0 || !progressWritable || !pdfView.isPositionReady() || isFinishing() || isDestroyed()
-                || (volumeDialog != null && volumeDialog.isShowing())) return;
+    private static File adjacentVolume(String opened, boolean forward, boolean comic,
+                                       java.util.List<String> snapshot) {
+        if (!comic && Prefs.getSortMode() == Prefs.SORT_READ && snapshot != null && !snapshot.isEmpty()) {
+            File candidate = Util.siblingFromSnapshot(snapshot, opened, forward,
+                    file -> !Prefs.isExcluded(file.getAbsolutePath(), Prefs.SCOPE_PDF));
+            if (candidate != null || snapshot.contains(new File(opened).getAbsolutePath())) return candidate;
+        }
+        return Util.siblingBook(opened, forward, comic ? Prefs.SCOPE_COMIC : Prefs.SCOPE_PDF);
+    }
+
+    private void openNextVolume() { requestVolume(true, false); }
+
+    void confirmSiblingVolume(boolean forward) { requestVolume(forward, true); }
+
+    private void cancelVolumeSearch() {
+        ++volumeRequest;
+        locatingVolume = false;
+        if (locatingDialog != null) {
+            locatingDialog.dismiss();
+            locatingDialog = null;
+        }
+    }
+
+    private void requestVolume(boolean forward, boolean confirm) {
+        if (locatingVolume || readStartMs <= 0 || !progressWritable || !pdfView.isPositionReady()
+                || isFinishing() || isDestroyed() || (volumeDialog != null && volumeDialog.isShowing())) return;
         if (isOurCacheCopy(path)) { toast("请从书库打开原文件后再切换同目录文件"); return; }
-        File next = adjacentVolume(true);
-        if (next == null) { toast("已到最后一卷"); return; }
-        if (Prefs.isAutoNext()) {
-            switchVolume(next);
+        int request = ++volumeRequest;
+        locatingVolume = true;
+        String opened = path;
+        int page = pdfView.getCurrentPage();
+        boolean comic = isComicDocument();
+        java.util.List<String> snapshot = readOrderSnapshot;
+        ui.postDelayed(() -> {
+            if (request != volumeRequest || !locatingVolume || isFinishing() || isDestroyed()) return;
+            locatingDialog = AppDialogs.builder(this).setMessage("正在查找同目录书籍…")
+                    .setNegativeButton("取消", (d, w) -> cancelVolumeSearch())
+                    .setOnCancelListener(d -> cancelVolumeSearch()).show();
+        }, 350);
+        new Thread(() -> {
+            File candidate;
+            boolean readable;
+            try {
+                candidate = adjacentVolume(opened, forward, comic, snapshot);
+                readable = candidate == null || candidate.canRead();
+            } catch (RuntimeException ignored) {
+                candidate = null;
+                readable = false;
+            }
+            File result = candidate;
+            boolean ok = readable;
+            runOnUiThread(() -> {
+                if (request != volumeRequest || isFinishing() || isDestroyed()) return;
+                cancelVolumeSearch();
+                if (!opened.equals(path) || readStartMs <= 0 || !progressWritable
+                        || (!confirm && pdfView.getCurrentPage() != page)) return;
+                if (!ok) { toast("无法读取同目录书籍，请检查权限"); return; }
+                offerVolume(opened, result, forward, confirm);
+            });
+        }, "reader-sibling").start();
+    }
+
+    private void offerVolume(String opened, File candidate, boolean forward, boolean confirm) {
+        String direction = forward ? "下一卷" : "上一卷";
+        if (candidate == null) {
+            toast(confirm ? "没有" + direction : forward ? "已到最后一卷" : "已经是第一本了");
             return;
         }
-        String opened = path;
-        volumeDialog = ReaderDialogs.offerAutoNextVolume(this, next, () -> {
-            if (readStartMs <= 0 || !progressWritable || isFinishing() || isDestroyed()
-                    || !java.util.Objects.equals(opened, path)) return;
-            Prefs.setAutoNext(true);
-            switchVolume(next);
-        });
-    }
-
-    void confirmSiblingVolume(boolean forward) {
-        if (!progressWritable || (volumeDialog != null && volumeDialog.isShowing())) return;
-        if (isOurCacheCopy(path)) { toast("请从书库打开原文件后再切换同目录文件"); return; }
-        File candidate = adjacentVolume(forward);
-        String direction = forward ? "下一卷" : "上一卷";
-        if (candidate == null) { toast("没有" + direction); return; }
-        String opened = path;
-        volumeDialog = AppDialogs.builder(this).setTitle(direction)
-                .setMessage(candidate.getName())
-                .setPositiveButton("打开", (dialog, which) -> {
-                    if (progressWritable && java.util.Objects.equals(opened, path)) switchVolume(candidate);
-                }).setNegativeButton("取消", null).show();
+        if (confirm) {
+            volumeDialog = AppDialogs.builder(this).setTitle(direction).setMessage(candidate.getName())
+                    .setPositiveButton("打开", (dialog, which) -> {
+                        if (progressWritable && opened.equals(path)) switchVolume(candidate);
+                    }).setNegativeButton("取消", null).show();
+        } else if (Prefs.isAutoNext()) {
+            if (!forward) toast("回到上一卷：" + candidate.getName());
+            switchVolume(candidate);
+        } else if (forward) {
+            volumeDialog = ReaderDialogs.offerAutoNextVolume(this, candidate, () -> {
+                if (readStartMs <= 0 || !progressWritable || isFinishing() || isDestroyed()
+                        || !opened.equals(path)) return;
+                Prefs.setAutoNext(true);
+                switchVolume(candidate);
+            });
+        }
     }
 
     private void switchVolume(File candidate) {
-        if (!candidate.canRead()) { toast("无法读取：" + candidate.getName()); return; }
         savePosition();
         settleReadSeconds();
         path = candidate.getAbsolutePath();
@@ -1882,14 +1942,13 @@ public class PdfActivity extends BaseActivity
         super.onSaveInstanceState(out);
         chromeLock.save(out);
         if (path != null) out.putString(STATE_PATH, path);
-        if (readOrderDir != null && readOrderSnapshot != null) {
-            out.putString(STATE_READ_ORDER_DIR, readOrderDir);
-            out.putStringArrayList(STATE_READ_ORDER_LIST, readOrderSnapshot);
-        }
+        if (readOrderKey != null) out.putString(STATE_READ_ORDER_KEY, readOrderKey);
     }
 
     @Override
     protected void onDestroy() {
+        ++openRequest;
+        cancelVolumeSearch();
         if (volumeDialog != null) volumeDialog.dismiss();
         // 漏网之鱼兜底（1.13.0 每日统计）：正常退出都会经过 onPause，
         // 但「进程被系统直接回收」「Activity 被 finish 时 onPause 已被
