@@ -567,7 +567,7 @@ public class Prefs {
 
     public static NovelPosition getNovelPosition(String path) { return getNovelPosition(path, true); }
 
-    private static NovelPosition getNovelPosition(String path, boolean migrate) {
+    static NovelPosition getNovelPosition(String path, boolean migrate) {
         if (path == null) return null;
         String key = keyOf(path);
         String raw = sp.getString(K_NOVEL_BOOK + key, null);
@@ -1116,7 +1116,7 @@ public class Prefs {
      */
     public static Progress getProgress(String path) { return getProgress(path, true); }
 
-    private static Progress getProgress(String path, boolean migrate) {
+    static Progress getProgress(String path, boolean migrate) {
         if (path == null) return null;
         String v = sp.getString("pg2_" + keyOf(path), null);
         if (v == null) {

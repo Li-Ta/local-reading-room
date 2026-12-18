@@ -111,6 +111,11 @@ public class ScanCache {
 
     /** @param kind null/"pdf" = 书架缓存；"comic" = 漫画页缓存；"novel" = 小说页缓存 */
     public static Snapshot load(Context c, String kind) {
+        return load(c, kind, true);
+    }
+
+    /** Overview and search only need existing paths. Shelves still validate metadata and sort. */
+    static Snapshot load(Context c, String kind, boolean validateMetadata) {
         File f = fileOf(c, kind);
         if (!f.exists() || f.length() == 0) return null;
 
@@ -130,6 +135,7 @@ public class ScanCache {
             boolean changed = false;
             String line;
             while ((line = r.readLine()) != null) {
+                if (!validateMetadata && Thread.currentThread().isInterrupted()) return null;
                 if (line.isEmpty()) continue;
                 // 大小与修改时间在最后两个字段，路径里的分隔符已被转义
                 String[] parts = line.split("\t");
@@ -140,6 +146,10 @@ public class ScanCache {
                 if (!matchesKind(entry, kind)) {
                     // 文件没了 → 这份缓存已经和真实目录对不上
                     changed = true;
+                    continue;
+                }
+                if (!validateMetadata) {
+                    out.add(entry);
                     continue;
                 }
                 // ⚠️ 比对 size / mtime（1.9.1 修）。
@@ -159,7 +169,7 @@ public class ScanCache {
                 }
                 out.add(entry);
             }
-            Util.sortByFolderAndName(out);
+            if (validateMetadata) Util.sortByFolderAndName(out);
             Snapshot snap = new Snapshot(out, scanTime);
             snap.stale = changed;
             return snap;
@@ -226,6 +236,10 @@ public class ScanCache {
         return entry.isFile() && ("novel".equals(kind)
                 ? Util.isNovelName(entry.getName()) : Util.isPdfName(entry.getName()));
     }
+
+    private static final java.util.concurrent.atomic.AtomicInteger REVISION = new java.util.concurrent.atomic.AtomicInteger();
+
+    static int revision() { return REVISION.get(); }
 
     private static final AtomicIntegerArray ROOT_EPOCH = new AtomicIntegerArray(3);
     private static final AtomicIntegerArray FILE_CHECK = new AtomicIntegerArray(3);
@@ -302,6 +316,8 @@ public class ScanCache {
             }
         } catch (Throwable t) {
             try { tmp.delete(); } catch (Throwable ignored) { }
+        } finally {
+            REVISION.incrementAndGet();
         }
     }
 
@@ -314,11 +330,13 @@ public class ScanCache {
         try { tmpOf(c, "comic").delete(); } catch (Throwable ignored) { }
         try { fileOf(c, "novel").delete(); } catch (Throwable ignored) { }
         try { tmpOf(c, "novel").delete(); } catch (Throwable ignored) { }
+        REVISION.incrementAndGet();
     }
 
     static void clear(Context c, String kind) {
         fileOf(c, kind).delete();
         tmpOf(c, kind).delete();
+        REVISION.incrementAndGet();
     }
 
     private static void writeTo(File target, List<File> files) throws Exception {

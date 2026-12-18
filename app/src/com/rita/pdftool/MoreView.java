@@ -21,7 +21,7 @@ public class MoreView extends LinearLayout {
         QUICK("常用开关", "常亮 · 续播 · 连播 · 预览", R.drawable.ic_tune),
         TYPOGRAPHY("排版与阅读", "小说排版 · TXT 编码 · 翻页方式", R.drawable.ic_typography),
         READING("翻页与自动阅读", "阅读方式 · 页间距 · 裁边与自动收起", R.drawable.ic_settings_reading),
-        LIBRARY("书库与扫描", "四个书库目录 · 重新扫描 · 排除恢复", R.drawable.ic_folder),
+        LIBRARY("书库与扫描", "智能书库 · 重复检测 · 目录管理", R.drawable.ic_folder),
         VIDEO("视频", "缩略图 · 续播 · 自动播放与目录", R.drawable.ic_media_video),
         RECORDS("记录与备份", "导出 / 导入 · 重新关联 · 清空记录", R.drawable.ic_settings_records),
         ADVANCED("高级与维护", "渲染 · 缓存 · 清理与重置", R.drawable.ic_gear),
@@ -267,6 +267,9 @@ public class MoreView extends LinearLayout {
                         switchRow("阅读时屏幕常亮", Prefs.isKeepOn(), Prefs::setKeepOn));
                 break;
             case LIBRARY:
+                addGroup(null, detailRow(R.drawable.ic_settings_library, "智能书库",
+                        "重复文件检测 · 空间统计 · 未读与异常文件", "",
+                        v -> ((MainActivity) ctx).showSmartLibrary()));
                 addGroup(null,
                         scanRootRow("PDF", Prefs.SCOPE_PDF), scanRootRow("漫画", Prefs.SCOPE_COMIC),
                         scanRootRow("小说", Prefs.SCOPE_NOVEL),

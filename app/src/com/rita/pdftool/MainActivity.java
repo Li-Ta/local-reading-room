@@ -29,6 +29,19 @@ public class MainActivity extends BaseActivity {
     private SwipePager content;
     private LinearLayout navBar;
     private WorkspaceView workspace;
+    private SmartLibrary activeCheck;
+
+    void showSmartLibrary() {
+        if (activeCheck != null) activeCheck.close();
+        new SmartLibrary(this).start();
+    }
+
+    void checkingLibrary(SmartLibrary check) { activeCheck = check; }
+
+    @Override protected void onDestroy() {
+        if (activeCheck != null) activeCheck.close();
+        super.onDestroy();
+    }
     private int current = 0;
 
     /** 「已排除 / 撤销」提示条（1.12.7 新增，懒显示；见 {@link #showUndo}） */

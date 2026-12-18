@@ -56,6 +56,31 @@ final class WorkspaceView extends LinearLayout {
     private boolean loadingRecords, homeReported;
     private long refreshStarted;
     private Thread recordsThread;
+    private SearchSnapshot lastSearch;
+
+    private static final class SearchSnapshot {
+        final ResourceSearch<Item> index;
+        final long created;
+        final int revision;
+        final boolean partial, videos;
+
+        SearchSnapshot(List<Item> ordered, int revision, boolean partial, boolean videos) {
+            index = new ResourceSearch<>(ordered, WorkspaceView::searchText, item -> item.kind);
+            created = android.os.SystemClock.uptimeMillis();
+            this.revision = revision;
+            this.partial = partial;
+            this.videos = videos;
+        }
+
+        boolean reusable(int kind) {
+            return (videos || (kind >= 0 && kind < 3)) && revision == ScanCache.revision()
+                    && android.os.SystemClock.uptimeMillis() - created < ScanCache.FRESH_MS;
+        }
+    }
+
+    private static String searchText(Item item) {
+        return item.title + " " + (item.path == null ? Uri.decode(item.video.uri.toString()) : item.path);
+    }
     private static final String PERF = "RustPDFPerf";
     private static final String[] FORMATS = {"PDF", "漫画", "小说", "视频"};
     private static final String[] NAV_ROUTES = {"home", "pdf", "manga", "novel", "video", "settings"};
@@ -169,6 +194,7 @@ final class WorkspaceView extends LinearLayout {
     }
     boolean showingLegacy() { return legacyType >= 0; }
     void refresh() {
+        lastSearch = null;
         if (!showingLegacy() && !loadingRecords) {
             if ("home".equals(destination)) refreshStarted = android.os.SystemClock.uptimeMillis();
             savedScroll = scroll == null ? 0 : scroll.getScrollY(); restoredRows = visibleCount; render();
@@ -239,6 +265,7 @@ final class WorkspaceView extends LinearLayout {
 
     private void route(String route, SelectionMotion motion) {
         host.onWorkspaceNavigated();
+        lastSearch = null;
         destination = route;
         legacyType = "settings".equals(route) ? 4 : shelfRoute(route);
         format = -1; query = ""; allRecent = false; savedScroll = 0; restoredRows = 0;
@@ -321,11 +348,16 @@ final class WorkspaceView extends LinearLayout {
         boolean homeOverview = "home".equals(destination) && !allRecent && query.isEmpty();
         if (!homeOverview) filters(motion == SelectionMotion.FORMAT);
         if ("library".equals(destination)) {
-            add(Ui.text(host, "汇总已扫描书籍、收藏和打开记录。视频完整目录和新文件请进入分类书库。", 12, Palette.textSub(host)), 10);
+            add(Ui.text(host, "汇总已扫描书籍、收藏和打开记录。搜索时会同时查找已授权目录中的视频。", 12, Palette.textSub(host)), 10);
             add(action("浏览分类书库 / 扫描新文件 →", () -> route("files")), 4);
         }
         if (!homeOverview) add(action(query.isEmpty() ? "搜索名称或路径…" : "搜索：" + query + " · 修改", this::search), 6);
-        TextView loading = Ui.text(host, "正在读取本机记录…", 13, Palette.textSub(host)); add(loading, 16);
+        boolean globalQuery = "library".equals(destination) && !query.isEmpty();
+        if (!globalQuery) lastSearch = null;
+        SearchSnapshot previous = lastSearch;
+        if (globalQuery) add(action("刷新搜索结果", () -> { lastSearch = null; savedScroll = 0; render(); }), 0);
+        TextView loading = Ui.text(host, globalQuery ? "正在搜索书库与已授权目录…" : "正在读取本机记录…", 13, Palette.textSub(host));
+        add(loading, 16);
         String route = destination; int kind = format; final String searchQuery = query;
         final boolean showResume = "home".equals(route) && !allRecent && searchQuery.isEmpty();
         loadingRecords = true;
@@ -333,26 +365,41 @@ final class WorkspaceView extends LinearLayout {
             List<Item> loadedItems = new ArrayList<>();
             List<Item> loadedResume = Collections.emptyList();
             String[] loadedPlateHints = null;
+            SearchSnapshot snapshot = null;
+            boolean incomplete = false;
             try {
-                loadedItems = "library".equals(route) ? readLibrary(kind) : readItems("favorites".equals(route), kind);
-                if (!searchQuery.isEmpty()) {
-                    String term = searchQuery.toLowerCase(java.util.Locale.ROOT);
-                    loadedItems.removeIf(item -> !(item.title + " " + (item.path == null ? item.video.uri.toString() : item.path))
-                            .toLowerCase(java.util.Locale.ROOT).contains(term));
+                if (globalQuery) {
+                    snapshot = previous != null && previous.reusable(kind) ? previous : searchSnapshot(kind);
+                    loadedItems = snapshot.index.find(searchQuery, kind);
+                    incomplete = snapshot.partial && (kind < 0 || kind == 3);
+                } else {
+                    loadedItems = "library".equals(route) ? readLibrary(kind, true) : readItems("favorites".equals(route), kind);
+                    if (!searchQuery.isEmpty()) {
+                        String term = searchQuery.toLowerCase(java.util.Locale.ROOT);
+                        loadedItems.removeIf(item -> !searchText(item).toLowerCase(java.util.Locale.ROOT).contains(term));
+                    }
                 }
                 if (Thread.currentThread().isInterrupted()) return;
                 loadedResume = showResume ? chooseResumes(loadedItems, kind) : Collections.emptyList();
                 loadedPlateHints = showResume ? buildPlateHints(loadedItems) : null;
+            } catch (java.util.concurrent.CancellationException cancelled) {
+                return;
             } catch (Throwable error) {
+                incomplete = true;
                 android.util.Log.w(PERF, "workspace_records_failed", error);
             }
             if (Thread.currentThread().isInterrupted()) return;
+            final SearchSnapshot nextSearch = snapshot;
+            final boolean partial = incomplete;
             final List<Item> items = loadedItems;
             final List<Item> resume = loadedResume;
             final String[] plateHints = loadedPlateHints;
             host.runOnUiThread(() -> {
                 if (token != generation || detached || host.isFinishing() || host.isDestroyed()) return;
                 loadingRecords = false; stack.removeView(loading);
+                lastSearch = nextSearch;
+                if (globalQuery && partial) add(Ui.text(host, "部分结果 · 请核对扫描权限、目录可用性或扫描上限",
+                        13, Palette.textSub(host)), 10);
                 if (showResume) {
                     if (!resume.isEmpty()) showResumeGroup(resume, true);
                     else if (!items.isEmpty()) {
@@ -610,7 +657,7 @@ final class WorkspaceView extends LinearLayout {
         android.content.Context app = host.getApplicationContext();
         for (int scope = 0; scope < 3; scope++) {
             int indexed = 0;
-            ScanCache.Snapshot snap = ScanCache.load(app, cacheKinds[scope]);
+            ScanCache.Snapshot snap = ScanCache.load(app, cacheKinds[scope], false);
             if (snap != null) {
                 String root = Prefs.scanRoot(scope);
                 String rootPrefix = root.isEmpty() ? "" : (root.endsWith("/") ? root : root + "/");
@@ -1060,24 +1107,66 @@ final class WorkspaceView extends LinearLayout {
         }
         List<Item> items = new ArrayList<>(unique.values()); Collections.sort(items, (a, b) -> Long.compare(b.opened, a.opened)); return items;
     }
-    /** Reuse existing indexes; do not launch competing scans or acquire new grants. */
-    private List<Item> readLibrary(int kind) {
+    private SearchSnapshot searchSnapshot(int kind) {
+        int revision = ScanCache.revision();
+        List<Item> items = readLibrary(-1, false);
+        boolean includeVideos = kind < 0 || kind == LibraryInventory.VIDEO;
+        boolean partial = false;
+        if (includeVideos) {
+            LibraryInventory videos = new LibraryInventory(host, new LibraryCheck.Monitor() {
+                public boolean cancelled() { return Thread.currentThread().isInterrupted(); }
+                public void progress(String label, int done, int total) { }
+            });
+            try {
+                videos.scan(true);
+                partial = videos.failed > 0 || videos.limited || videos.needsAccess;
+            } catch (java.util.concurrent.CancellationException cancelled) {
+                throw cancelled;
+            } catch (RuntimeException unavailable) { partial = true; }
+            java.util.Set<String> known = new java.util.HashSet<>();
+            for (Item item : items) if (item.video != null) known.add(LibraryInventory.videoKey(item.video.uri));
+            for (LibraryCheck.Entry file : videos.files) {
+                if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
+                Uri uri = LibraryInventory.videoUri(file);
+                if (!known.add(LibraryInventory.videoKey(uri))) continue;
+                Item item = new Item();
+                item.kind = LibraryInventory.VIDEO;
+                item.title = file.name;
+                item.video = new VideoHistory.Entry(uri, file.name, 0, 0, false, videos.parents.get(file.identity));
+                item.subtitle = "视频库";
+                item.percent = -1;
+                items.add(item);
+            }
+        }
+        sortResources(items);
+        return new SearchSnapshot(items, revision, partial, includeVideos);
+    }
+
+    private static void sortResources(List<Item> items) {
+        Collections.sort(items, (a,b) -> a.opened != b.opened ? Long.compare(b.opened, a.opened)
+                : Util.naturalCompare(a.title, b.title));
+    }
+
+    /** Read existing book indexes and explicit records without acquiring new grants. */
+    private List<Item> readLibrary(int kind, boolean sort) {
         LinkedHashMap<String, Item> indexed = new LinkedHashMap<>();
         for (Item item : readItems(false, kind)) indexed.put(itemKey(item), item);
         for (Item item : readItems(true, kind)) indexed.put(itemKey(item), item);
         String[] kinds = {"pdf", "comic", "novel"};
         for (int scope = 0; scope < kinds.length; scope++) {
             if (kind >= 0 && scope != kind) continue;
-            ScanCache.Snapshot snapshot = ScanCache.load(host.getApplicationContext(), kinds[scope]);
+            ScanCache.Snapshot snapshot = ScanCache.load(host.getApplicationContext(), kinds[scope], false);
             if (snapshot == null) continue;
             String root = Prefs.scanRoot(scope);
+            String prefix = root.endsWith("/") ? root : root + "/";
             for (File file : snapshot.files) {
+                if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
                 String path = file.getAbsolutePath();
-                if (Prefs.isExcluded(path, scope) || (!root.isEmpty() && !path.equals(root) && !path.startsWith(root.endsWith("/") ? root : root + "/"))) continue;
+                if (Prefs.isExcluded(path, scope) || (!root.isEmpty() && !path.equals(root) && !path.startsWith(prefix))) continue;
                 String key = scope + ":" + path;
                 if (indexed.containsKey(key)) continue;
                 Item item = new Item(); item.path = path; item.kind = scope; item.title = file.getName();
-                int dot = item.title.lastIndexOf('.'); if (dot > 0 && file.isFile()) item.title = item.title.substring(0, dot);
+                int dot = item.title.lastIndexOf('.'); if (dot > 0 && (scope != Prefs.SCOPE_COMIC || file.isFile())) item.title = item.title.substring(0, dot);
                 item.opened = Prefs.getOpenTime(path);
                 String progress = bookProgress(scope, path);
                 File parent = file.getParentFile();
@@ -1087,7 +1176,7 @@ final class WorkspaceView extends LinearLayout {
             }
         }
         List<Item> items = new ArrayList<>(indexed.values());
-        Collections.sort(items, (a, b) -> a.opened != b.opened ? Long.compare(b.opened, a.opened) : Util.naturalCompare(a.title, b.title));
+        if (sort) sortResources(items);
         return items;
     }
     private String itemKey(Item item) { return item.kind + ":" + (item.video == null ? item.path : item.video.uri.toString()); }
@@ -1186,6 +1275,7 @@ final class WorkspaceView extends LinearLayout {
     }
     @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); detached = false; }
     @Override protected void onDetachedFromWindow() {
+        lastSearch = null;
         detached = true; generation++;
         if (recordsThread != null) recordsThread.interrupt();
         super.onDetachedFromWindow();
