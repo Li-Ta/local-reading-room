@@ -124,6 +124,16 @@ public enum UiPreset {
     private Colors colors(boolean dark) { return dark ? (night != null ? night : NIGHT) : light; }
     public int background(boolean dark) { return colors(dark).background; }
     public int card(boolean dark) { return colors(dark).card; }
+    /** 弹窗默认完全遮住后面的字。只在系统已模糊背景时，让玻璃透出少量环境色。 */
+    int[] dialogColors(boolean dark, boolean blurred) {
+        int top = dark ? surface(true) : card(false);
+        int bottom = dark ? card(true) : background(false);
+        if (liquid && blurred) {
+            top = (top & 0x00ffffff) | (dark ? 0xf8000000 : 0xf6000000);
+            bottom = (bottom & 0x00ffffff) | (dark ? 0xf4000000 : 0xf0000000);
+        }
+        return new int[]{top, bottom};
+    }
     public int surface(boolean dark) { return colors(dark).surface; }
     public int primary(boolean dark) { return colors(dark).primary; }
     public int strong(boolean dark) { return colors(dark).strong; }

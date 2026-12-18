@@ -63,18 +63,21 @@ final class ReaderImageViewer {
     static void show(Activity activity, Supplier<byte[]> bytes) { show(activity, null, bytes); }
 
     static void show(Activity activity, String suggestedName, Supplier<byte[]> bytes) {
-        Dialog dialog = new Dialog(activity, android.R.style.Theme_Material_NoActionBar_Fullscreen);
+        Dialog dialog = new Dialog(activity, R.style.AppViewer_Image);
         FrameLayout frame = new FrameLayout(activity);
-        frame.setBackgroundColor(Color.BLACK);
         ZoomImage image = new ZoomImage(activity);
         frame.addView(image, new FrameLayout.LayoutParams(-1, -1));
         TextView status = Ui.text(activity, "正在加载大图…", 15, Color.WHITE);
         status.setGravity(Gravity.CENTER);
-        frame.addView(status, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+        status.setBackground(AppDialogs.frost(activity, true, 16));
+        int pad = Ui.dp(activity, 12);
+        status.setPadding(pad, pad, pad, pad);
+        frame.addView(status, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
 
         LinearLayout bar = new LinearLayout(activity);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackground(AppDialogs.frost(activity, true, 22));
         Button save = new Button(activity);
         save.setText("保存到手机");
         save.setEnabled(false);
@@ -85,6 +88,12 @@ final class ReaderImageViewer {
 
         Button close = new Button(activity);
         close.setText("关闭大图");
+        for (Button key : new Button[]{save, close}) {
+            key.setTextColor(Palette.preset(activity).text(true));
+            key.setBackground(Ui.touch(activity, Color.TRANSPARENT, 0x30ffffff, 22));
+            key.setPadding(pad, 0, pad, 0);
+            key.setMinHeight(Ui.dp(activity, 48));
+        }
         bar.addView(close, new LinearLayout.LayoutParams(-2, -2));
 
         FrameLayout.LayoutParams button = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
@@ -118,6 +127,7 @@ final class ReaderImageViewer {
         });
 
         dialog.setContentView(frame);
+        AppDialogs.styleViewer(dialog.getWindow(), activity, true);
         dialog.show();
         dialog.getWindow().setLayout(-1, -1);
         dialog.setOnDismissListener(d -> image.setImage(null));

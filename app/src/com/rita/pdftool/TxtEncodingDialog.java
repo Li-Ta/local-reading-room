@@ -37,6 +37,7 @@ final class TxtEncodingDialog {
         box.setPadding(Ui.dp(c, 22), 0, Ui.dp(c, 22), 0);
         box.addView(Ui.text(c, "仅影响这本书。若只是个别字显示方框，先试试更换字体。", 14, Palette.textSub(c)));
         Spinner picker = new Spinner(c, Spinner.MODE_DROPDOWN);
+        picker.setPopupBackgroundDrawable(AppDialogs.frost(c, Palette.dark(c), 16));
         TxtNovelSource.Encoding[] options = TxtNovelSource.Encoding.values();
         String[] labels = new String[options.length];
         for (int i = 0; i < labels.length; i++) labels[i] = options[i].label;

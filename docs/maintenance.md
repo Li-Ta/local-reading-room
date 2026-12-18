@@ -1,5 +1,42 @@
 # 项目维护与产物保留
 
+## 2026-12-18 · 本地阅览室 v1.25.5（187）
+
+本次正式发行合并 v1.25.0 至 v1.25.5 的更改。上一公开版本为 v1.24.69（181）。本地包和 GitHub 附件仅文件名不同，均使用同一份签名产物。
+
+| 项目 | 结果 |
+| --- | --- |
+| 正式版 | [v1.25.5](https://github.com/Li-Ta/local-reading-room/releases/tag/v1.25.5)，包名 `com.rita.pdftool`，架构 `arm64-v8a` |
+| 本地包 | `dist/本地阅览室-v1.25.5.apk`，53,838,589 字节，与 `app/build/final.apk` 一致 |
+| 发行附件 | `local-reading-room-v1.25.5.apk` |
+| APK SHA-256 | `94cf93ee670e00ac981b9038cbadbd7778e4ba62f7104f323d60b5436f9db559` |
+| 证书 SHA-256 | `c98759c2bb7a99c8eadbb3d664439c0157bc09c41e9da5fed4eddf69484d78af` |
+
+构建通过 6 套桌面回归测试、Rust 测试、字节码 API 检查和 Android 资源检查。书库检查包含 77 个断言，界面检查包含 30 项，磨砂与配色测试包含 15 项。另用 JVM 模拟了 1,152 组窗口场景。此次未做手机真机验收，[界面复测清单](ui-presets.md)列出了建议核对的步骤。
+
+## 2026-12-13 · 本地阅览室 v1.24.69（181）
+
+本次仅在本地整理构建目录和文档。应用版本、源码和签名包保持不变。对应源码提交为 `2ed86705e76c36e5568f7337b511a2285b27592c`，功能改动见[更新日志](../CHANGELOG.md)。
+
+### 安装包与清理范围
+
+| 项目 | 结果 |
+| --- | --- |
+| 正式包 | `dist/本地阅览室-v1.24.69.apk`，53,789,437 字节（约 53.79 MB） |
+| APK SHA-256 | `c55e746121a80bc027cdf6d4c17c11c27958f4c692da436dffa4c27a5372e368`，与 `app/build/final.apk` 一致 |
+| 签名证书 SHA-256 | `c98759c2bb7a99c8eadbb3d664439c0157bc09c41e9da5fed4eddf69484d78af` |
+| 编译中间文件 | 移出 2,304 个文件，共 1,610,233,934 字节。范围包括 `rust/target/`、构建脚本生成的 `rust/.cargo/config.toml`、`third_party/unrar/out/` 和 `app/build/` 中间产物。 |
+| 旧分发包 | v1.24.68 移至系统回收站，重新生成 `dist/SHA256.txt`，清单只列 v1.24.69。 |
+| 保留项 | `app/build/final.apk`、`final.apk.idsig`、`signature-check.log`、`app/debug.keystore` 和 `build/dependencies/` 下已校验的 LibVLC 3.7.7 依赖。 |
+
+项目目录移出的文件合计 1,664,006,987 字节，约 1.55 GiB。其中 120,245,404 字节进入回收站，包括旧 APK 和 6 个 Android 构建子目录。回收站中的文件仍占用磁盘空间。
+
+### 验证范围
+
+- **清理前复测**。执行 `bash tools/run_tests.sh`，6 套桌面测试、9 项构建安全检查、27 项界面契约检查和 10 项图标检查均通过。新增用例覆盖 499、500、501 条记录边界，10,000 条路径的阅读顺序恢复，2,001 条视频收藏，重看进度以及备份写入、刷新和关闭异常。
+- **原版构建**。v1.24.69 发版时通过 5 套 Rust 集成测试共 39 项、Java 源码与字节码兼容性检查、资源 NewApi 检查及安装包签名验证。本次整理未重新构建，也未进行 Android 真机安装或界面测试。
+- **清理后核对**。使用文末的本地检查命令核对版本、分发清单、签名、原生库对齐和文档差异。此前各节的文件名、测试数量和清理记录均为对应版本的历史快照。
+
 ## 2026-12-09 · 本地阅览室 v1.24.68（180）
 
 - 当前安装包 `dist/本地阅览室-v1.24.68.apk` 为 53,773,053 字节（约 51.28 MiB / 53.77 MB），与 `app/build/final.apk` 的 SHA-256 均为 `79d9ffe2063653e5f7a38214d180112a543abcb7c22daeb58fabc090afe1859c`，签名证书沿用 CN=Rita（SHA-256 `c98759c2bb7a99c8eadbb3d664439c0157bc09c41e9da5fed4eddf69484d78af`）。`dist/SHA256.txt` 已按当前目录重新生成，旧版 `dist/本地阅览室-v1.24.67.apk` 已移除，仅保留 v1.24.68 正式包。
@@ -181,25 +218,28 @@
 
 ## 验证与重新构建
 
-先执行 `tools/run_tests.sh`，再清理构建缓存；当前版本的校验与清理结果见本文开头。
+### 只核对现有安装包和文档
 
-完整构建和真机验收结论见 [UI 预设说明](ui-presets.md)。清理不会改变已验证 APK；清理后复核 APK 哈希、原生库对齐、版本一致性、文档链接及 Git 差异。
+在项目根目录用 Git Bash 执行。命令读取保留的文件，无需重新生成编译缓存。
 
 ```bash
-# 构建会重新生成被清理的缓存；首次下载依赖需要网络
-bash build.sh app
-
-# 完整构建完成后才能直接运行需要 gen/classes 的桌面/设备测试
-bash tools/run_tests.sh
-python -B tools/device_regression/run.py --serial <设备序列号>
-
-# 只检查保留的 APK 和文档，无须重建缓存
-python -B tools/check_native_alignment.py app/build/final.apk
 python -B tools/check_release.py -v
 python -B tools/make_sha256.py --check
-python -B tools/test_ui_presets.py
-python -B tools/test_build_safety.py
-python -B tools/test_launcher_icon.py
+python -B tools/check_native_alignment.py app/build/final.apk
+sha256sum app/build/final.apk dist/*.apk
+SDK=${ANDROID_SDK:-/c/Android/Sdk}
+"$SDK/build-tools/36.0.0/apksigner.bat" verify --verbose --print-certs app/build/final.apk
+git diff --check
 ```
 
-`.gitignore` 增加 Python 字节码与 pytest/mypy/ruff 缓存规则，避免之后把测试垃圾提交。不要删除 `.git`、签名密钥或源码来节省空间；清理完成后不为验证再做一次完整构建，以免立即重建刚清掉的 1 GB 以上缓存。
+### 需要重新编译时
+
+`bash build.sh app` 会先清空 `app/build/` 再生成资源和编译产物。保留 `dist/` 下的签名 APK 和项目签名密钥。构建脚本会校验本地 LibVLC 依赖，缺少时再下载。
+
+```bash
+bash build.sh app
+```
+
+完整构建已包含桌面测试。若要单独复测，应在清理前运行 `bash tools/run_tests.sh`，其中玻璃效果测试依赖生成的 `R.java`。有设备时可在完整构建后执行 `python -B tools/device_regression/run.py --serial <设备序列号>`，将占位符换成实际序列号。
+
+清理时按目录逐项核对，尤其要区分 `app/build/` 的编译中间文件和根目录 `build/` 下的依赖、设计稿与验收记录。Git 忽略规则也覆盖签名密钥和分发包，不能据此批量删除。

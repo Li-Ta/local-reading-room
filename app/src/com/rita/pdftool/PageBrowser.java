@@ -52,7 +52,7 @@ public class PageBrowser extends Dialog {
      */
     public PageBrowser(Context ctx, PageThumbStore store, int currentPage,
                        OnPick pick, Runnable jumpReq) {
-        super(ctx, android.R.style.Theme_Black_NoTitleBar);
+        super(ctx, R.style.AppViewer);
         this.store = store;
         this.current = currentPage;
         this.onPick = pick;
@@ -67,13 +67,12 @@ public class PageBrowser extends Dialog {
     private void build(Context ctx) {
         LinearLayout root = new LinearLayout(ctx);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Palette.pageBg(ctx));
 
         // ---- 顶栏：标题 + 关闭 ----
         LinearLayout bar = new LinearLayout(ctx);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(Palette.cardBg(ctx));
+        bar.setBackground(AppDialogs.frost(ctx, Palette.dark(ctx), 0));
         bar.setPadding(dp(16), 0, dp(8), 0);
 
         title = new TextView(ctx);
@@ -134,7 +133,7 @@ public class PageBrowser extends Dialog {
 
         Window w = getWindow();
         if (w != null) {
-            w.setBackgroundDrawable(new ColorDrawable(Palette.pageBg(ctx)));
+            AppDialogs.styleViewer(w, ctx, Palette.dark(ctx));
             w.setLayout(WindowManager.LayoutParams.MATCH_PARENT,
                     WindowManager.LayoutParams.MATCH_PARENT);
         }

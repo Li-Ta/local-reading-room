@@ -132,6 +132,44 @@ final class LibraryInventory {
         else { totalBytes += file.bytes; bytes[file.kind] += file.bytes; }
     }
 
+    /** Update this foreground snapshot only. Preserve all history and favorite records. */
+    void forget(Set<Entry> removed) {
+        if (removed.isEmpty()) return;
+        Set<File> paths = new HashSet<>();
+        Set<File> directories = new LinkedHashSet<>();
+        files.removeIf(file -> {
+            if (!removed.contains(file)) return false;
+            identities.remove(file.identity);
+            parents.remove(file.identity);
+            totals[file.kind]--;
+            if (file.bytes < 0) unknown--;
+            else {
+                totalBytes -= file.bytes;
+                bytes[file.kind] -= file.bytes;
+            }
+            if (file.unread) unread--;
+            File path = new File(file.path);
+            paths.add(path);
+            directories.add(path.getParentFile());
+            FileStatCache.invalidate(file.path);
+            return true;
+        });
+        moved.values().removeIf(candidates -> {
+            candidates.removeIf(paths::contains);
+            return candidates.isEmpty();
+        });
+        try {
+            directories.removeAll(Util.sharedStorageRoots(app));
+            for (int k = 0; k < VIDEO; k++) directories.remove(new File(Prefs.scanRoot(k)));
+            for (File parent : directories) {
+                if (empty.size() >= Util.SCAN_MAX_COUNT) break;
+                if (parent == null) continue;
+                String[] names = parent.list();
+                if (names != null && names.length == 0) empty.add(parent.getAbsolutePath());
+            }
+        } catch (RuntimeException unavailable) { failed++; }
+    }
+
     private int allowed(File dir, int mask) {
         String path = dir.getAbsolutePath();
         for (int k = 0; k < VIDEO; k++)
@@ -187,7 +225,7 @@ final class LibraryInventory {
             add(new Entry(dir.getPath(), dir.getName(), dir.getPath(), 1, imageBytes, null));
     }
 
-    private static final class LocalSource implements LibraryCheck.Source {
+    private static final class LocalSource implements LibraryCheck.LocalFile {
         final File file;
         final long device, inode, modified, length;
         LocalSource(File file, StructStat st) {
@@ -198,6 +236,11 @@ final class LibraryInventory {
             length = st.st_size;
         }
         public InputStream open() throws IOException { return new FileInputStream(file); }
+        public void deleteFile() throws IOException {
+            if (!file.getAbsolutePath().equals(file.getCanonicalPath()) || !unchanged())
+                throw new IOException("File changed");
+            if (!file.delete()) throw new IOException("Delete failed");
+        }
         public boolean unchanged() throws IOException {
             try {
                 StructStat st = Os.lstat(file.getPath());

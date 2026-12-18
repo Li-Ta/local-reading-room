@@ -42,7 +42,7 @@ final class LiquidGlass {
 
     /** 液态玻璃材质档位 */
     enum Material {
-        /** 晶透悬浮层（导航胶囊、弹窗、顶底悬浮栏） */
+        /** 晶透悬浮层（导航胶囊、控件和预览卡片）。弹窗使用 AppDialogs 的磨砂底色。 */
         CLEAR,
         /** 主色调着墨玻璃（主按钮、选中标签、强调操作） */
         TINTED,

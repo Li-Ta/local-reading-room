@@ -2,7 +2,7 @@
 
 > 面向「要改这个项目的人」（包括三个月后的自己）。
 > 项目历史与逐版变更见 [`../CHANGELOG.md`](../CHANGELOG.md)。
-> 本文以 v1.24.68 源码为基准，较早的实现按版本注明。
+> 本文以 v1.25.5（187）源码为基准。历史条目保留当时的实现，当前验证结果见[维护记录](maintenance.md)。
 
 ---
 
@@ -14,20 +14,34 @@
 app/src/com/rita/pdftool/          Java 扁平包
   MainActivity  ── WorkspaceView（首页 / PDF / 漫画 / 小说 / 视频 / 更多）
                        └─ 分类书架、设置子页、收藏、已索引资源和文件入口
-  PdfActivity   ── 阅读页：PdfView 自绘 3310 行 + PdfGestures + AutoScroller
-  NovelActivity ── 小说阅读页：NovelTextView 自绘图文 + NovelPagerLayout 分页
-        |
-        v
-  PdfEngine  抽象层，三个实现
-     ├─ RustEngine    -> RustBridge(JNI) -> libpdftool_core.so  (hayro)
-     ├─ SystemEngine  -> android.graphics.pdf.PdfRenderer       (系统 pdfium)
-     └─ ComicEngine   -> ComicSource -> Zip / SevenZ / Rar / Folder
+  PdfActivity   ── PdfView + PdfGestures + AutoScroller
+      └─ PdfEngine
+           ├─ RustEngine   → RustBridge (JNI) → libpdftool_core.so (hayro)
+           ├─ SystemEngine → android.graphics.pdf.PdfRenderer
+           └─ ComicEngine  → ComicSource → Zip / SevenZ / Rar / Folder
+  NovelActivity ── NovelSource → NovelPagerLayout → NovelTextView
+  VideoActivity ── VideoPlayback → MediaPlayer / LibVLC
 ```
 
 **回退策略**：Rust 加载失败、或某文件 Rust 打不开 → 自动落回系统 `PdfRenderer`。
 两条路并存不是冗余，而是「自研内核还不支持全部畸形 PDF」的现实兜底。
 
 `ComicEngine` 也挂在同一个抽象层下，漫画可复用 PDF 的阅读器和封面渲染链路。`ThumbLoader` 另有 EPUB 封面分支：直接读取书内封面，不经过 `PdfEngine`。
+
+### v1.25.5 · 智能书库和弹窗
+
+- `SmartLibrary` 负责扫描进度、结果列表、保留项选择和删除确认。`LibraryInventory` 汇总已授权的资源，按分类统计数量与容量。`LibraryCheck` 先比较大小和文件前缀，再按完整 SHA-256 分组。相似名称独立列出，不能作为判定内容相同的依据。
+- 单份查重删除由 `DuplicateRemoval` 重新核对目标与保留文件的摘要和状态。`DuplicateBatch` 按组生成任务，每个选中的组指定一份保留文件。普通列表的 `OriginalRemoval` 只接受手动选中的本地文件，逐项检查权限及文件是否变化，不递归删除目录，也不自动寻找副本。
+- 删除原文件与清理应用内记录分开处理。删除成功后刷新相关列表与容量，原路径的收藏和进度继续保留。需要改用另一份文件时，可走重新关联流程。
+- `AppDialogs` 统一普通弹窗和全屏预览的背景。窗口模糊仅作用于下层页面。跟随窗口挂载和移除注册、注销系统模糊状态监听。内嵌浮层使用 `UiPreset.dialogColors` 的不透明渐变，具体见[界面预设](ui-presets.md)。
+
+### v1.24.69 · 记录恢复与异步任务
+
+- **书库与备份**。按书保存路径，兼读旧索引。清理、预览和导出如何处理路径不明及重复项，见 §5.2。
+- **目录和接卷**。书籍相邻卷查找在后台执行。按最近阅读排序时，`PdfActivity` 在写入本次打开时间前捕获同目录顺序。`ReadOrderStore` 将文件名序列存到私有缓存的 `pdf-order/`，页面状态只保存当前路径及 36 字符的顺序标识。缓存缺失、损坏或目录不匹配时重新枚举。切书或离开后，界面丢弃过期查找结果。
+- **阅读位置**。横向阅读时，`ReaderProgress` 以总页数减一换算滑块和页码，单页单独处理。`PdfActivity` 允许恢复图片目录，在引擎成功打开后按 `isComicEngine()` 决定菜单与翻页方向。小说恢复见 §3.4。
+- **批量操作**。PDF、小说批量删除在后台逐项核对并删除，界面按实际成功清单更新。视频选择与关联在后台查询提供方并处理授权，合并顺序见 §5.4。
+- **更新检查**。首次进入主界面可检查本地安装包。自动联网检查距上次成功通常至少 6 小时，同一进程重试间隔 10 分钟。手动检查可跳过间隔，若正在读取本地包则等待该结果。
 
 ### v1.24.68 · 液态玻璃原生光学引擎与五套外观搭配
 
@@ -109,10 +123,8 @@ app/src/com/rita/pdftool/          Java 扁平包
 | 代价 | 守则 |
 |---|---|
 | 小说不复用 `PdfView` 的渲染队列与裁边 | 文字按当前字号在主线程排版；EPUB 位图单独异步解码和缓存，见 §3.4 |
-| 进度语义要对齐 | 沿用 `Prefs.setProgress` 的「第 page 页 / 共 total 页 / 页内比例」，把**一章当一页**用，一个键都不新造 |
-| 章节号无处可存 | `pg2_` 只承载章内屏号，所以新增按书键 `nch_<hash>` 存章号（见 §5.1） |
-| 换字号后位置会漂 | `NovelTextView.restore(page, ratio)` 先把「第几屏 + 屏内比例」换算成**字符偏移**再重排定位。章号准确、章内页码近似——这是显式接受的取舍 |
-| 「页」在视觉上不存在了（1.24.0） | 正文改成一整章一条连续画布，`scrollY` 是 float、拖动跟手。`pages` 降级成**虚拟屏**，只服务进度百分比 / `已读` 判定 / 页码显示三件事——保留它是为了兼容 1.23.0 已写进 `Prefs` 的进度，不是为了绘制（`NovelPagerLayout.pageAtLine` / `pageLineFirst` 负责行号 ↔ 虚拟屏的纯函数换算） |
+| 章节与分页 | `Prefs.setNovelPosition` 同时保存章号、章内屏号和位置锚点，见 §5.1。纵向连续滚动用虚拟屏计算进度，横向翻页直接按屏显示。 |
+| 排版尺寸变化 | 优先按正文字符和插图序号定位。只有旧记录缺少可用锚点时才用章内屏号和比例估算。 |
 | 一本书 N 章，画布只装 1 章会「滚到底不动」（1.24.1） | 画布装**当前章 + 下一章**两段，滚过 `switchY` 就地切换（`scrollY -= switchY` 后重排）。**只多排一章**：整本几 MB 全排要几十秒，一章几千字 < 3 ms。跨章由视图自己完成，`Activity` 只收 `onChapterAutoSwitched` 落盘章号——**绝不在那边调 `setChapter`**，那会把 `scrollY` 归零、画面跳回章首 |
 
 ---
@@ -128,8 +140,8 @@ app/src/com/rita/pdftool/          Java 扁平包
 | `app/src/com/rita/pdftool/AutoScroller.java` | 自动阅读纵向滚动的时间轴（1.14.23 从 PdfView 搬出） | **零 android 依赖**，时间由调用方传入；三条规则互相制衡，改一条要想清另两条 |
 | `app/src/com/rita/pdftool/NovelSource.java` | 小说源抽象 + txt/epub 两个实现（1.23.0） | **零 android 依赖**，改这里立刻跑 `tools/novel_test/run.sh`；`Util.isNovelName` 只是转发，规则由它持有 |
 | `app/src/com/rita/pdftool/NovelPagerLayout.java` | 文字分页算法：宽度/字号/行距 → 屏（1.23.0） | **零 android 依赖**；宽度由 `Measure` 回调传入，中文避头尾禁则写在这里 |
-| `app/src/com/rita/pdftool/Prefs.java` | 全部偏好（静态方法 + SharedPreferences） | 键分「全局」与「按书」两类，见 §5 |
-| `rust/src/lib.rs` | JNI 入口 + 渲染调度（14 个 native 入口；大纲/位图/GIF 核心拆入共享子模块） | 全部入口带 `catch_unwind`，见 §4 |
+| `app/src/com/rita/pdftool/Prefs.java` | 书籍记录和通用偏好 | 按书与全局键见 §5。视频记录、视频偏好和自动更新使用独立存储。 |
+| `rust/src/lib.rs`、`rust/src/gif_attachment.rs` | JNI 入口、渲染调度与 GIF 附件读取 | 与 `RustBridge.java` 的声明配套，异常处理见 §4。 |
 | `rust/src/pdf_shell.rs` | PDF 外壳识别：剥 multipart 壳、`startxref` 饱和溢出边界 | 由 `mod pdf_shell` 挂进 lib.rs；测试用 `#[path]` 引**同一个文件** |
 | `rust/src/blit.rs` / `outline.rs` / `gif_core.rs` | 位图拷贝、大纲遍历、GIF 附件提取的纯 Rust 生产模块 | 由 `lib.rs` 与 PC 侧单测共享，避免手抄副本漂移 |
 | `rust/tests/` | Rust 侧 PC 单测（不需要 NDK） | `blit_test`(5) / `pdf_shell_test`(18) / `outline_test`(5) / `destination_test`(9) / `gif_attachment_test`(2) = 39 条 |
@@ -146,20 +158,9 @@ app/src/com/rita/pdftool/          Java 扁平包
 
 ### 3.1 一条硬约定
 
-> **同一个 `PdfEngine` 实例，只能由创建它的那个线程使用。**
+每个阅读引擎的原生操作都交给创建它的渲染线程。Rust 的 `Doc` 持有包含 `Rc<RefCell<…>>` 的渲染缓存，不能在线程之间转移。
 
-`rust/src/lib.rs` 里 `Doc` 含 `RenderCache`（内部有 `Rc<RefCell<>>`），**不是 `Send`**。
-系统引擎的 `PdfRenderer` 同样要求单线程。
-
-所以：
-
-- **引擎在渲染线程上创建**（`open()` → `submitTask` → `PdfEngine.open`）；
-- 渲染、关闭、读大纲，也都在渲染线程；
-- 主线程只读 `volatile` 快照（`pageCount` / `pageRatios`），从不直接碰 native。
-
-⚠️ 历史教训：1.14.10 之前引擎是**主线程创建、渲染线程使用**的。
-靠 `Thread.start()` 的 happens-before 侥幸不跑炸，但那不是保证——
-所以 H2 顺手把创建也挪了过去。
+`PdfView.open()` 通过 `submitTask` 排队创建引擎。渲染线程读取页比例、渲染位图、提取大纲并关闭引擎。主线程接收结果、处理布局与绘制。PDF 正文搜索另开只读句柄，不占用当前阅读引擎。
 
 ### 3.2 渲染队列
 
@@ -172,30 +173,21 @@ app/src/com/rita/pdftool/          Java 扁平包
                              runRenderJob → renderPageBitmap → MAIN_HANDLER.post 回主线程入 LRU
 ```
 
-- **代际 `renderGen`**：翻页/跳页/拖进度条都 +1，队列里旧代际的任务直接作废。
-  没有它就会出现「拖完黑屏、要等一会」。
-- **`failedPages`**：渲失败过的页记进黑名单，否则 `onDraw` 每帧重排、每帧失败（无限循环）。
-  缩放变化 / 换文档时清空重试。
-- **`openSeq`**：只用于「打开请求」的身份。
-  ⚠️ **不能拿 `renderGen` 代替**——`openResolved` 会在 `open()` 之后调
-  `applyPerDocumentPrefs → setVertical → beginJump`，把 `renderGen` 顶高，
-  导致刚发起的打开被判成过期、结果被丢弃（表现为「切过模式的书第二次打开空白」）。
+- `renderGen` 标记位图任务。跳页或切换文档后，旧任务及已回投的旧位图失效。`failedPages` 避免每次绘制都重复请求失败页面。
+- `openSeq` 标记当前文档。`submitRatioTask` 回投前核对文档序号、引擎和页数。跳页会改变 `renderGen`，同一文档的比例结果仍然有效。
+- 新文档的初始进度由 `nextRestore` 传入。排版或比例尚未就绪时，跳页会更新 `pendingRestore`。两者就绪后，`applyPendingPosition()` 才应用最终位置并通知页面。
 
-### 3.3 关闭的保命链
+### 3.3 切书与关闭
 
-`closeEngineSafely()` 的三环保护（**缺一个就永久泄漏 native 文档 + mmap**）：
-
-1. `stopRenderThread()` 清队列时**留住** `pendingCloseTask`
-2. `close()` 清队列时**也留住**它
-3. 字段**只在任务真正执行完时**才清（不能在 `stopRenderThread` 结尾无条件置 null）
-
-配合 `renderLoop` 的退出条件「停下来了**且队列真的空了**才退」。
-
-**未交付的打开结果（1.24.46）**：新建引擎先由创建它的渲染线程持有，登记在 `taskLock` 保护的 `pendingOpenedEngine`；只有有效 `openSeq` 的主线程回调可认领。取消、关闭、投递失败或线程退出时，由原线程的 `closePendingOpen` 回收，不能把清理任务投进已经停止的队列。
+1. 渲染线程把刚打开的引擎登记在 `pendingOpenedEngine`。只有匹配当前文档的主线程回调可接管。打开期间取消时由创建线程关闭，投递失败时由 `closePendingOpen()` 回收。
+2. `close()` 使旧文档请求失效。在 `taskLock` 内，当前引擎和待接管的引擎进入 `retiredEngines`，普通任务与页面队列分别清空。主线程发出通知后返回。
+3. `renderLoop` 每次先取待释放的引擎，在锁外关闭，再处理下一本书。停止且清退队列为空时，在锁内清空线程引用后退出。连续换卷可以复用同一个渲染线程，无需在主线程等待。
 
 ### 3.4 小说加载、分页与 EPUB 插图
 
 - `novel-load` 后台线程打开小说，解析章节、正文与插图引用。主线程接收解析结果，用 `Paint.measureText` 排版并绘制。
+- 绑定新书时重新应用单书亮度和排版。加载完成并且页数有效后才保存页面状态。首次布局尚未完成时，`NovelTextView` 暂存字符、插图序号或旧页码，等待分页后再恢复。阅读时长同时计入单书和每日统计。
+- TXT 分章保留连续标题，避免把「第二回合」一类正文当作章名。EPUB 的归档路径按百分号转义解码，字面加号保留。
 - **失败退出（1.24.46）**：未加载成功的错误弹窗用 `setOnCancelListener` 与「返回」按钮一起结束 Activity；不能改成所有 dismiss 都退出，否则「更换编码」会误关阅读页。取消编码选择会重现错误弹窗，已加载书籍更换编码失败仍保留原书。
 - **EPUB 元数据（1.24.46）**：OPF、container、NAV、NCX 与加密声明改用有界、离线 SAX 解析，禁用外部实体并提供空实体解析器，限制节点与嵌套深度。支持合法 XML 属性空白和命名空间；IDPF / Adobe 字体混淆不视为正文 DRM，真实正文加密与缺失 spine 章节明确失败。
 - **正文插图（1.24.19）**：可见插图由 `epub-illustration` 工作线程从书内读取并采样解码，再回主线程写入阅读器位图缓存。回调核对书籍身份，避免换书后贴错图。切书或销毁阅读页时关闭旧 EPUB 的 `ZipFile`；读不到图时回退为提示。
@@ -211,7 +203,7 @@ app/src/com/rita/pdftool/          Java 扁平包
 
 - PDF 和漫画：`PdfActivity.openFromUri` 在后台通过 `LocalDocuments.path` 解析候选本地路径。支持的原件可读时沿用规范化路径；否则由 `Util.copyToCache` 读取内容流。只有缓存副本由阅读页负责清理，原件不属于这一清理链。
 - 小说：可读的 `file://` 原件直接交给 `novel-load`；需要复制的内容流由 `novel-copy` 处理。`NovelActivity.bindBook` 恢复位置并成功加载后才写「最近」，`NovelView.pushRecent` 拒绝临时路径。书架、搜索和系统选择器的点击本身不写小说历史。
-- 三个书架以真实文件的规范化路径索引记录；缓存副本不参与收藏。重新定位由用户确认，不把同名当成书籍身份。
+- `Prefs.isTransientPath` 同时检查文件名与应用私有缓存目录。外部书库里同名的原件仍可收藏、备份和接卷。外部小说使用临时副本时，重建页面会重新解析原 URI，退出阅读时再清理临时副本。
 
 ---
 
@@ -259,53 +251,35 @@ app/src/com/rita/pdftool/          Java 扁平包
 | 类型 | 例子 | 特点 |
 |---|---|---|
 | 全局 | `dark` / `vertical` / `auto_crop` / `seen_at` / `novel_text_size` | 一个键一个值 |
-| **按书** | `pg2_<hash>` / `ot_<hash>` / `rt_<hash>` / `vert_<hash>` / `br_<hash>` / `bm_<hash>` / `read_<hash>` / `nch_<hash>` | 每本一组，键里是路径的 SHA-256 前 8 字节 |
+| 按书 | `pg2_<hash>`、`read_<hash>`、`nch_<hash>`、`nbk_<hash>`、`pgpath_<hash>` | `keyOf(path)` 取路径 SHA-256 的前 8 字节，以 16 位十六进制表示。 |
 
-`keyOf(path)` 是**不可逆哈希**，所以没法从键反推路径。
+| 键前缀 | 内容 |
+| --- | --- |
+| `pg2_` | 页号、总页数和页内比例。小说按章内屏计算。 |
+| `nch_`、`nbk_` | 小说章号、正文字符、插图位置及完成状态等。跨进程恢复优先使用持久记录。 |
+| `read_`、`ot_`、`rt_` | 打开标记、打开时间和累计阅读秒数。仅打开过的书也能保留记录。 |
+| `vert_`、`comicrtl_`、`br_` | 单书阅读方向、漫画左右翻页方向与亮度。 |
+| `pgpath_` | 记录对应的原路径，用于备份、重新关联及核对文件是否仍存在。 |
 
-`bm_<hash>` 是历史键：书签功能 1.19.1 已整体移除，`Prefs` 里只剩一次性迁移清理
-（`purged_fav_bm`），不再写入。
+### 5.2 路径恢复、清理和备份
 
-**`read_<hash>`（1.22.0）** 是「打开过」的布尔标记，专门服务「新」角标。
-它和 `pg2_` 刻意分开：`pg2_` 只在 `onPageChanged` 时写，点开一本不翻页直接退出
-不会有它，但用户确实读过了。所以判断「读过没」要看 `read_`，判断「读到哪」才看 `pg2_`。
+**路径恢复**。旧索引 `pgidx` 只保留 500 条路径。1.24.69 起，新记录分别写入 `pgpath_<hash>`。读取时合并两种索引，扫描和导出时从书库、扫描快照与首页固定项中按路径哈希匹配旧记录。导出会同时核对最近与收藏，无法定位的条目通过 `unresolvedRecords` 提示用户。
 
-**`nch_<hash>`（1.23.0）** 单独存「这本小说读到第几章」，int。
+**手动清理**。入口为「更多 → 高级与维护 → 清理已删除书的记录」。`Prefs.pruneOrphanDocKeys` 跳过最近、收藏和固定项。只有权限可用、父目录可列举、列表中不存在该文件且再次确认文件缺失时，才将其列入清理范围。原路径缺失、目录不可访问或扫描期间进度版本变化时保留记录。
 
-为什么进度里不顺手带上章号：`pg2_` 的 `page / total / ratio` 是**章内**屏号，
-语义本身没错，「哪一章」是另一维信息。PDF 和漫画没有章节这个概念，那两处的
-`Prefs.Progress` 一直够用；小说需要，就单独一个键——**别去改那个被三处共用的数据形状**。
-
-🔴 这一条**必须落盘，不能只塞 Bundle**：章号最初只放在 `onSaveInstanceState` 里，
-那玩意儿只在「进程被系统回收后重建」时有效。从书架返回再点进来（Activity 已 finish、
-进程还活着）拿到的是 null Bundle，章号恒为 0。真机实测：epub 读到第二章，
-`force-stop` 重开永远回到第一章。
-
-⚠️ 换字号之后章号准确、**章内页码是近似的**（见 §1.1 那张表的最后一行），
-这是显式接受的取舍，不是待修的 bug。
-
-### 5.2 为什么按书键会累积
-
-删掉一本 PDF **不会**回收它的按书键——「删书」不是「清空阅读记录」。
-所以 `Prefs.pruneOrphanDocKeys()` 提供了一个手动清理入口
-（更多 → 记录 → 清理已删除书的记录）。
-
-⚠️ 它的判据是「哈希不在存活集合里」，而存活集合只来自最近列表 + 进度索引两张清单，
-**有上限**。所以它是「大概率对」而非精确清理，只做手动触发，不自动跑。
-局限完整写在方法注释里。
+**备份往返**。备份格式为 v4。JSON 文件上限为 8 MiB，每个书籍列表上限为 50,000 条。预览和导入共用合并逻辑，先按路径去重，取较远的进度并分别保留较大的阅读时长和打开时间。导入时同步写入路径，即使只有历史标记也能再次导出。`BackupFormat.writeResult` 在输出流成功关闭后才报告导出成功。
 
 ### 5.3 「新」角标与书架缓存
 
 自 1.24.58 起，本地条目在内容修改或文件状态变更晚于 `seen_at` 时可以标「新」，因此保留原修改时间的
 副本也能识别。首次安装初始化基线，升级保留旧值。成功打开的书籍用 `read_<hash>`
-移除角标，视频用播放记录移除角标。获授权的视频目录还能通过前后两次目录列表识别新增项，
+移除角标。视频用 `opened_<hash>` 记录打开时间，从 30 条最近列表自动淘汰时仍保留。授权目录还能通过前后两次列表识别新增项，
 包括提供方只返回旧修改时间或未提供时间的文件。
 
 PDF、漫画、小说扫描快照分别存 `scan_cache.txt`、`scan_cache_comic.txt`、
-`scan_cache_novel.txt`。v3 中小说误写了 PDF 快照，故 v4 不采用旧快照；加载时也按
-书架类型核对条目。缓存升级不清除 SharedPreferences 里的阅读进度或设置。
+`scan_cache_novel.txt`。当前 `ScanCache.VERSION` 为 5，读取时核对版本和书架类型。失效后重新扫描，阅读记录和设置独立保留。
 
-**备份往返索引（1.24.46）**：每个成功导入的书籍记录都补齐 `KEY_PROGRESS_INDEX` 路径索引，即使它仅含阅读时长、打开时间或标记而没有进度。这样后续导出与重新关联仍可枚举记录，不会为了补索引而捏造阅读进度。
+图片文件夹按直属图片的合计字节数排序。扫描及重新统计时由 `ImageFolder` 更新缓存，书架和接卷共用这一计算规则。
 
 **收藏（1.24.19）**：`Prefs` 用 `fav_pdf`、`fav_comic`、`fav_novel` 分别保存书籍的绝对路径，与最近记录、扫描快照分开；三个键都不在恢复默认设置的白名单内。备份 v3 分书架导出收藏及可选插图序号，导入时合并路径集合，兼容 v1 / v2，不复制原书；换机后可选本地目录扫描同名候选，按用户确认将旧路径记录合并至新路径。`ShelfSwipeOrder` 管理五个实际页面：最近三页、收藏、书库；`RecentShelfChrome` 的阅读状态筛选只在最近三页显示。三个书架先排除找不到的文件再计算最近的筛选条数，不修改底层路径或进度记录；最近列表保留阅读器写入的先后顺序，不经过书库或收藏的排序器。`MissingShelfGroup` 只供收藏使用。
 
@@ -316,13 +290,17 @@ PDF、漫画、小说扫描快照分别存 `scan_cache.txt`、`scan_cache_comic.
 
 **小说书库排序（1.24.32）**：`Prefs` 保留 `novel_sort` 原编号（0 名称、1 修改时间），新增 2 表示按扩展名排序。`NovelSort` 实现比较器。不区分扩展名大小写，同格式用 `Util.naturalCompare` 排文件名；不读文件内容。书库文件列表和 `LibrarySearch` 共享比较器，排序改变时搜索索引按新方式重建。文件夹不参与此项排序，「最近」仍按打开顺序；选择格式时收藏按名称显示。
 
-**本地视频（1.24.34）**：`VideoShelf` 使用三标签及独立的排序和布局偏好。单文件通过 `ACTION_OPEN_DOCUMENT` 授权，书库通过 `ACTION_OPEN_DOCUMENT_TREE` 授权，后台逐层读取子目录，不请求视频扫描权限。`VideoHistory` 在成功打开时持久化最近位置，收藏和最近共用已授权文档，移出条目不会删除文件。`VideoActivity` 只把 `ContentResolver` 打开的本地文件描述符交给 LibVLC；WebM 优先走系统 `VideoView`，失败时再尝试 LibVLC；退到后台释放播放器和描述符。官方 AAR 从 Maven Central 下载并校验，只打包未修改的 ARM64 动态库。该版本尚不导出视频记录；从 1.24.40 起加入备份 v4。
+### 5.4 视频播放与关联
+
+**文件选择与播放**。`MainActivity.handlePickedVideo` 在后台读取名称和 MIME 类型。`VideoPlayback` 为 MP4、M4V、3GP 和 WebM 优先尝试系统 `MediaPlayer`，必要时回退到 LibVLC。关闭自动播放时，LibVLC 等用户点播放后才启动。`VideoActivity` 按播放状态尝试补取封面，旋转后依照相邻集与可选轨道重建控件。
+
+**恢复顺序**。`VideoBackup.linkAll` 按备份中的记录顺序处理选中的视频。`VideoHistory.RestoreBatch` 保留现有最近列表顺序和本机有效进度，将新增记录追加到末尾。目录匹配每批最多核对 50 条。最近列表已满、无法取得授权或持久记录已变动时，未成功的条目继续留在待关联列表中。
 
 **视频缩略图（1.24.35）**：`VideoThumbnails` 通过后台队列向文档提供者请求预览，失败再用 `MediaMetadataRetriever` 取帧；另外从已在播放器显示的画面用 `PixelCopy` 补齐。缓存按文档标识及修改时间索引，内存限制 8 MiB、磁盘最多 240 张；行复用后不接受上一条目的异步结果。`VideoPrefs` 和观看记录分开，重置只清除显示和播放偏好，目录授权和进度保留。
 
 **扫描范围（1.24.36）**：前三个书库用 `Prefs` 中各自的扫描根；无自定义路径时由 `Util.sharedStorageRoots` 枚举可访问的共享存储卷。`PdfGrouping.scanDisplayRoot` 以实际扫描范围为分组基准，不因只有一个文件夹就折叠层级。视频默认使用相同文件遍历器和自己的格式筛选，按目录建立后台快照；选定 `ACTION_OPEN_DOCUMENT_TREE` 后改用该树的文档 URI，逐层读取，不查询其他目录。范围切换使旧快照失效，不修改阅读或观看记录。前三类磁盘缓存升为 v5，以重扫更深层级和新发现的共享卷。
 
-**视频观看历史（1.24.37）**：`VideoShelf` 使用和 PDF 相同的 `SwipePager`、`ShelfSwipeOrder` 和 `RecentShelfChrome`；最近三页共用一份有序快照计算计数、过滤和续播目标。`VideoHistory` 从播放器完成回调保存 `finished`，与可继续播放的时间戳分开；旧记录缺省为未看完，重播不清除完成标记。只有进入书库或显式刷新等操作才读取目录，预建邻页不触发扫描。
+**观看状态**。视频最近页按「在看 / 看完 / 全部记录」筛选，同一份有序快照决定显示顺序和续播目标。播放完成后保存 `finished`。重新播放并产生有效位置后，保存时归回「在看」。导出时本机重看进度优先于待关联记录中的旧完成标记。
 
 **视频控件与元数据（1.24.38）**：`VideoActivity` 在画面上叠加和阅读页配色一致的工具栏；锁定时仅保留解锁入口。两种播放器各自调整速率，系统播放器只在播放或开始播放时设置非零倍速（否则会意外启动）。亮度仅覆盖当前窗口。书库用扫描元数据，视频历史和漫画图片合计走后台 `FileMetadata`；文档大小未知不假报为零。
 
@@ -336,7 +314,7 @@ PDF、漫画、小说扫描快照分别存 `scan_cache.txt`、`scan_cache_comic.
 
 **库页导航与视频预览（1.24.43）**：`ShelfFolderBar` 提供统一的一级返回与只读路径。返回父目录时清空当前目录关键词并按子目录标识恢复位置；库根层返回只清除搜索（如果有搜索）。搜索自动使用当前板块及所在目录，不再提供跨书架切换。`VideoThumbnails` 在可见目录中后台查找可取帧的视频，复用视频预览缓存并限制查询次数；刷新、换目录和屏蔽时失效。`VideoSwipeControls` 按系统双击时间和距离阈值仲裁点按，避免把双击同时作为单击处理。
 
-**视频最近与自动连播（1.24.44）**：视频最近页沿用三页状态模型，但显示为「在看 / 看完 / 全部记录」。`VideoActivity.findNeighbors()` 仅在当前文件的同一 `parent` 目录中按自然文件名寻找下一视频，当前文件完成后再切换；偏好 `auto_next` 默认开启，已保存的关闭设置不会被覆盖。关闭连播或已经到达目录末尾时，保留播放完成页，不跨目录、不循环。
+**同目录连播**。`VideoActivity.findNeighbors()` 复用视频库当前排序。到达目录末尾或关闭自动连播时停在完成页。界面上的「自动播放」和「同目录连播」分别控制打开文件和播放结束后的行为。
 
 **文件移位（1.24.45）**：显式刷新时，阅读库复用当前板块扫描结果，视频库使用全局快照或授权树，按失效路径和同名候选建议重新定位，不自动改记录。视频可用 `ACTION_OPEN_DOCUMENT_TREE` 授权后在应用内选择原视频；`VideoHistory.move` 同步更新最近与收藏，接回原进度、完成标记和父目录。阅读记录通过 `Prefs.relinkBook` 迁移。
 
@@ -356,10 +334,7 @@ PDF、漫画、小说扫描快照分别存 `scan_cache.txt`、`scan_cache_comic.
   行间 1dp。参考实现是 `FolderBrowser.BookListAdapter`，改一处记得对齐其余两处。
 - **网格不走这套**：漫画/小说的瓦片仍用 `setBackgroundColor` 加自己的间距
   （`gridMode` / `tiles` 分支）。
-- **主界面底栏**：`MainActivity.buildNavBar` 设置 52dp 的整格点击区；图标和文字跟随按钮的
-  `selected` 状态，胶囊底色和水波仅视觉缩进，不缩点击区。底栏左右各留 14dp，底部留 6dp。
-  高度与下边距统一从 `Glass` 读取；列表和撤销提示都用 `Glass.navInsetPx` 让位。
-  Android 的系统区域仍由根布局的 `fitsSystemWindows` 处理，不要重复计算。
+- 普通书架用 `Glass.navInsetPx` 预留底栏空间。液态玻璃模式由 `WorkspaceView.syncLiquidBottomPadding()` 计算系统底部安全区加上 `max(88dp, 底栏实测高度 + 18dp)`，扣除列表已有的预留量后补到外层 `SwipePager`。创建子页、测量与布局都使用扣除补差后的高度。首页内容栈独立留白。
 
 ⚠️ **`setBackgroundColor()` 会把水波一起冲掉**：`Ui.touch()` 返回的是
 `RippleDrawable`，再调 `setBackgroundColor` 换掉它，按下就没反馈了。卡片行里
@@ -398,7 +373,7 @@ build.sh app
  ├─[2b] UnRAR 编译（max-page-size=16384）
  ├─[3/8] aapt2 compile 资源
  ├─[4/8] aapt2 link + 生成 R.java
- ├─[5/8] 六套 Java 测试 + 构建安全测试 + API/版本守卫 + 四套 Rust 测试
+ ├─[5/8] 六套桌面测试 + Python 构建、界面与图标检查 + API 和版本检查 + 五套 Rust 测试
  ├─[6/8] javac --release 8
  ├─[7/8] Android lint --check NewApi（资源层）
  └─[8/8] d8 + .so ELF 对齐检查 + STORED + zipalign -P 16 + 签名
@@ -408,14 +383,13 @@ build.sh app
 
 **手机隔离回归**：`python -B tools/device_regression/run.py --serial <设备>` 使用新构建 APK 的类和原生库，在 shell 独立进程内测试引擎生命周期、目录、EPUB 与备份，不安装 APK、不读取应用私有记录。该脚本不同于已安装应用的 UI 回归。当前实测手机内存页为 4 KB；静态对齐通过不替代 16 KB 内核设备测试。
 
-### 8.1 两道 API 门禁，各管一半
+### 8.1 Android API 兼容性检查
 
-| 门禁 | 管什么 | 为什么需要两个 |
+| 检查工具 | 检查范围 | 注意事项 |
 |---|---|---|
 | `lint --check NewApi` | **res/ 与 AndroidManifest** | 本工程不是 Gradle 项目，lint 在独立描述符模式下**不分析 Java 源码**（实测 `.java:` 命中 0）。它的「0 条」只代表资源层干净 |
 | `tools/check_api_level.py` | **Java 源码** | 读 SDK 自带的 `api-versions.xml` 判定；javac 的 `--release 8` 只管 JDK 版本，不管 Android API 级别 |
-
-1.14.9 的 `String.join`（API 26 / minSdk 24）就是两边都漏掉才出的事。
+| `tools/check_bytecode_api.py` | 编译后的 Java 字节码 | 检查目标 API 24 下不可用的方法引用等问题。 |
 
 ### 8.2 签名
 
@@ -431,18 +405,18 @@ build.sh app
 | 取舍 | 理由 |
 |---|---|
 | 只有 arm64-v8a | 1.11.0 起砍掉 32 位，体积省一半；`pack.py` 会主动拒绝误塞旧 ABI |
-| 扁平包、无子包 | 113 个类约 4 万行按职责前缀扁平组织，跳转成本低 |
-| 文本搜索未实现 | hayro 0.8 的字符定位接口还没接（`outline` 已实现，见 M6） |
+| Java 源码集中于同一包 | 以类名前缀区分阅读器、书架和视频等职责。 |
+| PDF 正文搜索需要 Android 15 及以上 | `PdfTextSearch` 使用单独的 `PdfRenderer` 逐页查询文字层，扫描图片需要另行识别文字。 |
 | PDF 大纲只跳本文件目标 | 支持显式数组、`/A /D`、命名目标、旧式 `/Dests` 和嵌套名称树；有环、超出遍历预算或无法解析的目标显示无页码，不执行远程跳转 |
 | 小说只认 `.txt` / `.epub` | 主人 1.23.0 明确指定「基本就这两个，没有的后面再加」。`NovelSource.NOVEL_EXT` 是唯一真源，加格式只要动那一处（`Util.isNovelName` 是转发）。**别顺手把 `.md` / `.html` 塞进去**——它们不是同一类排版问题 |
 | EPUB 不还原原书版式 | 支持正文中的包内位图，仍不渲染远程图片、SVG 矢量图、CSS 背景及其他原书样式；不支持 DRM |
-| 小说与 PDF/漫画不共用界面 | `NovelActivity` 不复用 `PdfActivity`：正文控件是自绘文字、上下栏各自一套。换来的是「改字号敢动」——不必担心碰到 `PdfView` 那条 3310 行的渲染链 |
+| 小说独立排版 | `NovelTextView` 处理文本、插图与字号变化，PDF 和漫画由 `PdfView` 绘制位图。 |
 | 小说边缘点击翻页保留，PDF 侧没有 | PDF 从 1.8.9 起只有中间矩形切栏（避免误触缩放后翻页）；小说是**文字**，没有缩放，边缘点击/甩动/拖动三种都通，全走 `NovelTextView.Listener` |
-| 小说没有「屏蔽文件夹」入口 | 1.23.0 只做了阅读，**没做屏蔽 UI**（主人没要求，不擅自加）。但扫描时仍走**独立的 `SCOPE_NOVEL` 名单**——这不是死代码：若不独立，`walkMode` 会拿 PDF 的名单去判小说，于是「屏蔽了一个漫画目录」把里面的 txt 一起藏掉。名单恒为空＝小说永不被误藏，语义正确。哪天要加入口，`MoreView` 里两行变三行即可 |
-| 换字号后章内页码近似 | 见 §1.1。章节号准确，屏号换算成字符偏移再定位，难免差一两屏 |
+| 小说目录单独排除 | 在小说书库长按目录可以排除，进入「更多 → 书库与扫描 → 小说排除文件夹」恢复。 |
+| 旧版章内进度仅能近似恢复 | 旧记录缺少字符锚点时，换字号后按屏号与比例估算。 |
 | 无障碍只有最小集 | 阅读器是单个自绘 View。现在有「声明可聚焦 / 播报『第 X 页，共 Y 页』/ 上一页下一页滚动动作 / 翻页后主动播报」（`PdfView` 的 `onInitializeAccessibilityNodeInfo` + `performAccessibilityAction`）。**每页正文对 TalkBack 仍不可读**——那需要把文本抽取暴露成虚拟节点，是另一个量级的工程 |
 | 自动阅读面板在两个 Activity 各写一份（1.24.16） | `NovelActivity` 与 `PdfActivity` 是两条独立的界面栈，面板只是 20 行的 `AlertDialog` 拼装，抽公共类反而要多传「当前是滚还是翻」「定时器挂谁身上」这些只有各自知道的东西。**两边的语义必须一致**：四档标签、定时选项、按钮文案、点屏幕即停、定时器撤销点。改一处记得同步另一处——不一致比重复更贵 |
-| 底栏不靠磨砂玻璃（1.24.24 为轻投影的实色卡片） | 背景与选中态都是主题色；3dp 投影只区分前后层，不改变内容让位或系统导航区。浅色和深色都要在真机上检查。 |
+| 悬浮底栏按预设切换 | 纸感经典和液态玻璃使用不同的底栏布局。核对两类预设的留白、点击范围和明暗外观。 |
 | 网格瓦片不套卡片样式（1.24.17） | 卡片语义是「一条横向的、有明确边界的长方形」。格子里封面铺满、条目高度随列数变，套 10dp 圆角反而会把封面自己切成圆角、并让相邻格子之间的留白忽大忽小。所以 `gridMode` / `tiles` 分支保留 `setBackgroundColor` 和原有间距，**只让列表行卡片化**。想统一观感要改的是间距与封面裁切，不是给格子加圆角 |
 
 ---
@@ -462,7 +436,7 @@ build.sh app
       用该路径停掉 → 再等 45 秒 → 画面两帧必须一致、且没有那条提示
 - [ ] 搬了类/方法 → 检查 `next_volume_test` 里的**源码断言**是否绑死在旧文件名上（1.14.20 / 1.14.22 各踩一次）
 - [ ] 碰了小说数据层（`NovelSource` / `TxtNovelSource` / `EpubNovelSource`）或分页器
-      （`NovelPagerLayout`）→ 跑 `bash tools/novel_test/run.sh`（57 + 28 条）。
+      （`NovelPagerLayout`）→ 跑 `bash tools/novel_test/run.sh`。
       **这四个类不许引 `android.*`**——`run.sh` 的 javac 刻意不挂 `android.jar`，
       往里塞一个 `Log.d` 就会当场编译失败。这是护栏，不是巧合
 - [ ] 碰了分页算法 → 最硬的判据是**「把所有屏拼回去逐字等于原文」**；
@@ -473,7 +447,7 @@ build.sh app
 - [ ] 碰了 JNI 入口 → 新入口也要包 `catch_unwind`
 - [ ] 加了颜色 → 走 `Palette`，不要 `getColor(R.color.x)`
 - [ ] 加了 Android API 调用 → 跑 `python tools/check_api_level.py`
-- [ ] 加了按书偏好键 → 加进 `pruneOrphanDocKeys` 的前缀列表
+- [ ] 新增按书偏好时，核对路径索引、清理范围和备份往返测试。
 - [ ] 加了新偏好键（任何类型）→ 在 `ResetDefaultsTest` 里分类登记：
       用户数据进 `DATA_PREFIXES` / `DATA_KEYS`，设置项进 `Prefs.PREF_KEYS`。
       这个测试拿 `Prefs.java` 源码扫键，漏登记会让构建当场红。
@@ -485,21 +459,9 @@ build.sh app
 - [ ] 自绘 View 里共用了 `Paint` → 给位图绘制单独一个 `Paint` 或在画之前复位，
       否则前一处 `setColor` 会把后一处 `drawBitmap` 一起糊掉
 - [ ] 改了 `PdfEngine.open` 的调用形态 → `DocSwitchStateTest` 的 #2 断言要跟着改
-- [ ] 碰了卡片化外观（书架列表行 / 底栏 `nav_bar`）→ 见 §6，两条硬约束：
-      ① 卡片行**不许**再调 `setBackgroundColor`（会冲掉 `Ui.touch` 的水波，
-          按下去就没反馈）；② 底栏高度与底边距只改 `Glass.NAV_BAR_DP` /
-          `Glass.NAV_MARGIN_DP`，不要另写常量。
-          **判据**：滚到列表最底，最后一条要完整露在卡片上方
+- [ ] 修改书架列表或底栏后，检查 `Ui.touch` 的按压反馈。分别使用手势导航和三键导航，放大字体后滚到底，核对最后一条能完整显示并点击。
 - [ ] 碰了主界面返回键 → 页面内部先消费（`handlePageBack`：多选 / 文件夹 / 搜索 / 子页），
       根层必须走「连按两次」再 finish。**不要**在 `MainActivity` 末尾直接
       `super.onBackPressed()` —— 那是 1.24.15 之前的老写法，会让任务根直接结束、回到桌面
-- [ ] **加了类 / 加了 native 入口 / 改了引擎实现** → 顺手看一眼 §2 的目录表和 §1 的结构图。
-      这两处没有测试兜着，是唯一会静默腐烂的地方：2026-11-19 那次核对发现
-      结构图还写着「28 个 java 类」（当时实际 47）、只画了两个引擎（漏了 `ComicEngine`）、
-      README 的源码结构列了 32 个类（当时实际 47）、`lib.rs` 写着「约 437 行」（实际 1198）。
-      同一天 1.23.0 加小说又把它推到 **56** 个类——**每加一个功能都会让它过期一次**。
-      **判据可以机械核对**：`ls app/src/com/rita/pdftool/*.java | wc -l`、
-      `cat app/src/com/rita/pdftool/*.java | wc -l`、
-      `grep -c '^pub extern "system" fn Java_' rust/src/lib.rs`、
-      `wc -l rust/src/lib.rs`。数字对不上就是文档过期了。
+- [ ] 增加 Java 类、JNI 入口或调整引擎时，更新 §1 的结构图和 §2 的职责表，同时检查 `RustBridge.java` 与各 Rust 模块的导出函数。
 - [ ] 跑 `bash build.sh app`（八步全绿再提交）

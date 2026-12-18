@@ -4,7 +4,6 @@ import android.graphics.Color;
 import android.graphics.Shader;
 import android.os.Build;
 import android.view.View;
-import android.view.Window;
 
 /**
  * Android 13+ (API 33+) 原生 AGSL GPU 液态玻璃着色器与背景折射滤镜。
@@ -216,17 +215,6 @@ final class LiquidGlassShader {
         try {
             // api-guard: 31
             view.setRenderEffect(null);
-        } catch (Throwable ignored) { }
-    }
-
-    /** API 31+ 对弹窗启用系统级窗口背后模糊（受设备支持情况自动回退，不支持时无副作用）。 */
-    static void applyDialogBackdropBlur(Window window, int blurRadiusPx) {
-        if (window == null || Build.VERSION.SDK_INT < 31 || blurRadiusPx <= 0) return;
-        try {
-            // api-guard: 31
-            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
-            // api-guard: 31
-            window.setBackgroundBlurRadius(blurRadiusPx);
         } catch (Throwable ignored) { }
     }
 }

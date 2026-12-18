@@ -105,6 +105,9 @@ javac -encoding UTF-8 -nowarn -cp "$PLATFORM" -d "$OUT" \
       "$SCRIPT_DIR/EpubCoverTest.java" \
       "$SCRIPT_DIR/LibraryReliabilityTest.java" \
       "$PROJ/app/src/com/rita/pdftool/LibraryCheck.java" \
+      "$PROJ/app/src/com/rita/pdftool/DuplicateRemoval.java" \
+      "$PROJ/app/src/com/rita/pdftool/DuplicateBatch.java" \
+      "$PROJ/app/src/com/rita/pdftool/OriginalRemoval.java" \
       "$PROJ/app/src/com/rita/pdftool/ResourceSearch.java" \
       "$SCRIPT_DIR/LibraryCheckTest.java" \
       "$SCRIPT_DIR/ImageFolderTest.java"

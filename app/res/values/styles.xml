@@ -32,6 +32,16 @@
     <style name="AppTheme" parent="AppTheme.Base" />
     <style name="AppTheme.Dark" parent="AppTheme.Dark.Base" />
 
+    <!-- 总览与图片预览保留全屏布局，由 AppDialogs 在内容下绘制磨砂背景。 -->
+    <style name="AppViewer" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">true</item>
+    </style>
+    <style name="AppViewer.Image" parent="AppViewer">
+        <item name="android:windowFullscreen">true</item>
+    </style>
+
     <!-- 原生弹窗各类列表、单选与自定义表单保留系统布局，共用应用色彩。 -->
     <style name="AppDialog" parent="@android:style/Theme.Material.Light.Dialog.Alert">
         <item name="android:colorAccent">@color/accent</item>
@@ -40,7 +50,9 @@
         <item name="android:colorBackground">@color/page_bg</item>
         <item name="android:textColorPrimary">@color/text_main</item>
         <item name="android:textColorSecondary">@color/text_sub</item>
-        <item name="android:backgroundDimAmount">0.38</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.46</item>
         <item name="android:dialogPreferredPadding">22dp</item>
     </style>
     <style name="AppDialog.Dark" parent="@android:style/Theme.Material.Dialog.Alert">
@@ -50,7 +62,9 @@
         <item name="android:colorBackground">@color/dark_bg</item>
         <item name="android:textColorPrimary">@color/dark_text_main</item>
         <item name="android:textColorSecondary">@color/dark_text_sub</item>
-        <item name="android:backgroundDimAmount">0.48</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.56</item>
         <item name="android:dialogPreferredPadding">22dp</item>
     </style>
 
@@ -125,7 +139,6 @@
         <item name="android:colorBackground">#F4F8FF</item>
         <item name="android:textColorPrimary">#101928</item>
         <item name="android:textColorSecondary">#42526B</item>
-        <item name="android:backgroundDimAmount">0.28</item>
     </style>
     <style name="AppDialog.LiquidGlass.Dark" parent="AppDialog.Dark">
         <item name="android:colorAccent">#6BB5FF</item>
@@ -133,6 +146,5 @@
         <item name="android:colorBackground">#141E2E</item>
         <item name="android:textColorPrimary">#F0F5FF</item>
         <item name="android:textColorSecondary">#9FB2CC</item>
-        <item name="android:backgroundDimAmount">0.44</item>
     </style>
 </resources>

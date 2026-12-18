@@ -38,6 +38,27 @@ public class MainActivity extends BaseActivity {
 
     void checkingLibrary(SmartLibrary check) { activeCheck = check; }
 
+    void libraryFilesChanged(int kinds) {
+        if ((kinds & (1 << LibraryInventory.VIDEO)) != 0) {
+            VideoShelf video = findPage(VideoShelf.class);
+            if (video != null) video.rescan();
+        }
+        if ((kinds & (1 << Prefs.SCOPE_PDF)) != 0) {
+            HomeView home = findPage(HomeView.class);
+            if (home != null) home.refresh();
+        }
+        if ((kinds & (1 << Prefs.SCOPE_COMIC)) != 0) {
+            ComicBase comic = findPage(ComicBase.class);
+            if (comic != null) comic.refreshIfStale();
+        }
+        if ((kinds & (1 << Prefs.SCOPE_NOVEL)) != 0) {
+            NovelBase novel = findPage(NovelBase.class);
+            if (novel != null) novel.refreshIfStale();
+        }
+        if (workspace != null) workspace.refresh();
+        refreshMorePane();
+    }
+
     @Override protected void onDestroy() {
         if (activeCheck != null) activeCheck.close();
         super.onDestroy();
@@ -608,8 +629,11 @@ public class MainActivity extends BaseActivity {
         if (undoBar == null) {
             undoBar = findViewById(R.id.undo_bar);
             if (undoBar == null) return null;
-            if (Palette.isLiquid(this)) {
-                undoBar.setBackground(LiquidGlass.surface(this, LiquidGlass.Material.CLEAR, 22));
+            boolean liquid = Palette.isLiquid(this);
+            undoBar.setBackground(AppDialogs.frost(this, Palette.dark(this), liquid ? 22 : 0));
+            TextView message = undoBar.findViewById(R.id.undo_msg);
+            if (message != null) message.setTextColor(Palette.textMain(this));
+            if (liquid) {
                 undoBar.setElevation(dp(8));
                 undoBar.setClipToOutline(true);
             }
@@ -619,6 +643,7 @@ public class MainActivity extends BaseActivity {
             // 底下、点也不消失」（真机实测）。
             TextView act = undoBar.findViewById(R.id.undo_action);
             if (act != null) {
+                act.setTextColor(Palette.accent(this));
                 act.setOnClickListener(v -> {
                     Runnable todo = undoAction;
                     hideUndo();
@@ -1186,6 +1211,7 @@ public class MainActivity extends BaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (activeCheck != null) activeCheck.onResume();
         updates.resume(this);
         if (workspace != null) workspace.refresh();
         // ⚠️ 1.12.7 修：离开再回来，导航栏高度可能变了（玻璃条会随测量高度变），

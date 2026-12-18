@@ -9,6 +9,28 @@ import java.io.File;
 
 final class LocalDocuments {
     private LocalDocuments() { }
+
+    // Use the actual provider parent for a tree. A document ID need not be a path.
+    static Uri containingFolder(String path, Uri parent) {
+        if (parent != null) return DocumentsContract.buildDocumentUri(parent.getAuthority(),
+                DocumentsContract.getDocumentId(parent));
+        if (!path.startsWith("/")) return null;
+        String id = folderId(path, Environment.getExternalStorageDirectory().getAbsolutePath());
+        return id == null ? null : DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", id);
+    }
+
+    static String folderId(String path, String primary) {
+        int end = path.lastIndexOf('/');
+        if (path.startsWith(primary + "/"))
+            return "primary:" + (end == primary.length() ? "" : path.substring(primary.length() + 1, end));
+        if (!path.startsWith("/storage/")) return null;
+        int volumeEnd = path.indexOf('/', "/storage/".length());
+        if (volumeEnd < 0) return null;
+        String volume = path.substring("/storage/".length(), volumeEnd);
+        if (!volume.matches("[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}")) return null;
+        return volume + ":" + (end == volumeEnd ? "" : path.substring(volumeEnd + 1, end));
+    }
+
     static boolean comicMime(String mime) {
         if (mime == null) return false;
         switch (mime.split(";", 2)[0].trim().toLowerCase(java.util.Locale.ROOT)) {

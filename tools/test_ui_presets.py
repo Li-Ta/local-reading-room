@@ -2,6 +2,7 @@
 from pathlib import Path
 import re
 import unittest
+import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / 'app/src/com/rita/pdftool'
 class PresetUiContracts(unittest.TestCase):
@@ -123,6 +124,61 @@ class PresetUiContracts(unittest.TestCase):
         self.assertIn('Palette.primary(key.getContext())', self.read('ReaderBottomBar'))
         self.assertNotIn('#FFE2AE85', (ROOT/'app/res/layout/reader_bottom_bar.xml').read_text(encoding='utf-8'))
         self.assertIn('paper.background', self.read('NovelTextView'))
+    def test_dialogs_blur_only_behind_the_panel(self):
+        source = self.read('AppDialogs')
+        self.assertIn('AppDialogs.builder(host)', self.read('SmartLibrary'))
+        self.assertIn('preset.dialogColors(dark, false)', source)
+        self.assertNotIn('LiquidGlass.Material.CLEAR', source)
+        self.assertNotIn('setRenderEffect(', source)
+        guard = source.index('Build.VERSION.SDK_INT < 31')
+        for call in ('setBlurBehindRadius(', 'setBackgroundBlurRadius(',
+                     'addCrossWindowBlurEnabledListener(', 'removeCrossWindowBlurEnabledListener('):
+            self.assertGreater(source.index(call), guard)
+        styles = ET.parse(ROOT / 'app/res/values/styles.xml')
+        for suffix, minimum in [('', 0.4), ('.Dark', 0.5)]:
+            theme = styles.find(f"style[@name='AppDialog{suffix}']")
+            attrs = {item.get('name'): item.text for item in theme.findall('item')}
+            self.assertEqual(attrs['android:windowIsTranslucent'], 'true')
+            self.assertEqual(attrs['android:backgroundDimEnabled'], 'true')
+            self.assertGreaterEqual(float(attrs['android:backgroundDimAmount']), minimum)
+            glass = styles.find(f"style[@name='AppDialog.LiquidGlass{suffix}']")
+            self.assertEqual(glass.get('parent'), theme.get('name'))
+            self.assertIsNone(glass.find("item[@name='android:backgroundDimAmount']"))
+    def test_all_dialog_windows_use_shared_frost(self):
+        for path in SRC.glob('*.java'):
+            source = path.read_text(encoding='utf-8')
+            if path.stem != 'AppDialogs':
+                self.assertNotRegex(source, r'new\s+(?:android\.app\.)?AlertDialog\.Builder\s*\(', path.name)
+            if re.search(r'(?:extends|new)\s+(?:android\.app\.)?Dialog\b', source):
+                self.assertIn('AppDialogs.styleViewer(', source, path.name)
+                self.assertIn('R.style.AppViewer', source, path.name)
+        shared = self.read('AppDialogs')
+        for method in ('styleViewer', 'stylePanel'):
+            body = self.method(shared[shared.index('void ' + method + '('):], method)
+            self.assertIn('blurBehind(', body)
+        self.assertNotIn('setDimAmount(', self.read('NovelStylePanel'))
+        styles = ET.parse(ROOT / 'app/res/values/styles.xml')
+        viewer = styles.find("style[@name='AppViewer']")
+        self.assertEqual(viewer.find("item[@name='android:windowIsTranslucent']").text, 'true')
+        self.assertEqual(viewer.find("item[@name='android:backgroundDimEnabled']").text, 'true')
+        self.assertEqual(styles.find("style[@name='AppViewer.Image']").get('parent'), 'AppViewer')
+        self.assertNotIn('frame.setBackgroundColor(', self.read('ReaderImageViewer'))
+        self.assertNotIn('root.setBackgroundColor(', self.read('PageBrowser'))
+    def test_inline_popups_use_opaque_frost(self):
+        for name, targets in {
+            'MainActivity': ['undoBar'],
+            'VideoActivity': ['status', 'swipeHud', 'content'],
+            'ReaderImageViewer': ['bar', 'status'],
+            'PageBrowser': ['bar'],
+            'PdfActivity': ['tv']
+        }.items():
+            for target in targets:
+                self.assertIn(target + '.setBackground(AppDialogs.frost(', self.read(name), name)
+        for name in ('PdfActivity', 'NovelActivity'):
+            self.assertIn('AppDialogs.styleReaderLoading(', self.read(name))
+        self.assertIn('setPopupBackgroundDrawable(AppDialogs.frost(', self.read('TxtEncodingDialog'))
+        self.assertIn('preset.dialogColors(dark, false)', self.method(
+            self.read('AppDialogs').split('static GradientDrawable ')[1], 'frost'))
     def test_dialogs_keep_transport_visible(self):
         source = self.read('VideoActivity')
         self.assertIn('openDialogs++', source)
@@ -249,7 +305,7 @@ class PresetUiContracts(unittest.TestCase):
         self.assertIn('api-guard: 33', shader)
         glass = self.read('LiquidGlass')
         self.assertIn('boolean isAtRest()', glass)
-        self.assertIn('LiquidGlass.SurfaceDrawable', self.read('GlassPanel'))
+        self.assertIn('AppDialogs.frost(', self.read('GlassPanel'))
         self.assertIn('LiquidGlass.Material.LENS', self.read('WorkspaceNav'))
         self.assertIn('palette.isLiquidGlass()', self.read('VideoActivity'))
 

@@ -115,6 +115,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         setContentView(R.layout.activity_novel);
+        AppDialogs.styleReaderLoading(findViewById(R.id.loading_panel));
 
         view = findViewById(R.id.novel_view);
         topBar = findViewById(R.id.top_bar);

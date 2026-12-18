@@ -76,7 +76,6 @@ final class NovelStylePanel {
                 .setPositiveButton("应用", (d, w) -> commit()).show();
         active = true;
         complete = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-        dialog.getWindow().setDimAmount(.18f);
         // Place controls at the bottom so the current page remains visible above them.
         dialog.getWindow().setGravity(android.view.Gravity.BOTTOM);
         int maxHeight = (int)(context.getResources().getDisplayMetrics().heightPixels * .66f);

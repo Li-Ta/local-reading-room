@@ -6,13 +6,15 @@ import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
+import android.graphics.drawable.GradientDrawable;
 import android.util.AttributeSet;
 import android.view.View;
 import android.view.ViewOutlineProvider;
 import android.widget.LinearLayout;
 
 /**
- * 底部/顶部条的面板容器：一段「不透明实色 + 发丝描边 + 可选圆角」的条。
+ * 阅读器浮动栏和内嵌排版面板。液态玻璃预设使用弹窗的不透明磨砂渐变，
+ * 纸感预设保留实色。两者都不采样下方的书页。
  *
  * <h3>1.13.7：这里原来是一块毛玻璃</h3>
  * 1.11.0 ~ 1.13.6 这个类做的是 iOS 风格的背景模糊：把下层 View 画进一张
@@ -51,7 +53,7 @@ public class GlassPanel extends LinearLayout {
     private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path clipPath = new Path();
     private final RectF rectF = new RectF();
-    private LiquidGlass.SurfaceDrawable liquidSurface;
+    private GradientDrawable liquidSurface;
     private boolean liquidLastNight;
     private int liquidLastCorner = Integer.MIN_VALUE;
 
@@ -180,13 +182,8 @@ public class GlassPanel extends LinearLayout {
             if (liquidSurface == null || liquidLastNight != dark || liquidLastCorner != rPx) {
                 liquidLastNight = dark;
                 liquidLastCorner = rPx;
-                UiPreset preset = Palette.preset(getContext());
-                int card = preset.card(dark);
-                int surf = preset.surface(dark);
-                int top = LiquidGlass.withAlpha(dark ? LiquidGlass.lighten(card, 0.06f) : LiquidGlass.lighten(card, 0.5f), dark ? 0xE2 : 0xE6);
-                int bot = LiquidGlass.withAlpha(dark ? card : surf, dark ? 0xD2 : 0xD8);
-                liquidSurface = new LiquidGlass.SurfaceDrawable(rPx, Glass.dp(getContext(), 5.5f),
-                        top, bot, preset.primary(dark), dark, 1.05f);
+                liquidSurface = AppDialogs.frost(getContext(), dark, 0);
+                liquidSurface.setCornerRadius(rPx);
             }
             liquidSurface.setBounds(0, 0, w, h);
             liquidSurface.draw(canvas);

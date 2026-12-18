@@ -169,22 +169,25 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         frame.addView(surface, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
         watchSurface();
         frame.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> fitSurface());
-        message = Ui.text(this, "正在加载视频…", 16, Color.WHITE);
+        message = Ui.text(this, "正在加载视频…", 16, Palette.textMain(this));
         message.setGravity(Gravity.CENTER);
         message.setPadding(dp(24), dp(12), dp(24), dp(12));
         LinearLayout status = new LinearLayout(this);
         status.setOrientation(LinearLayout.VERTICAL);
         status.setGravity(Gravity.CENTER);
-        status.addView(message, new LinearLayout.LayoutParams(-1, -2));
+        status.setBackground(AppDialogs.frost(this, Palette.dark(this), 20));
+        status.addView(message, new LinearLayout.LayoutParams(-2, -2));
         recoverButton = key("处理播放问题", "处理播放问题", false, this::showRecovery);
         recoverButton.setVisibility(View.GONE);
         status.addView(recoverButton, keyParams(false));
-        frame.addView(status, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+        FrameLayout.LayoutParams statusParams = new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER);
+        statusParams.setMargins(dp(16), 0, dp(16), 0);
+        frame.addView(status, statusParams);
 
         frame.setOnClickListener(v -> { if (foreground && !locked) setChrome(!controlsVisible); });
         TextView swipeHud = Ui.text(this, "", 16, Color.WHITE);
         swipeHud.setGravity(Gravity.CENTER);
-        swipeHud.setBackground(Ui.rect(0xD9221B16, dp(14)));
+        swipeHud.setBackground(AppDialogs.frost(this, true, 14));
         swipeHud.setPadding(dp(18), dp(11), dp(18), dp(11));
         swipeHud.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         swipeHud.setVisibility(View.GONE);
@@ -1167,14 +1170,11 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         holder.addView(content, inset);
         content.setPadding(dp(5), dp(compact ? 0 : 3), dp(5), dp(compact ? 0 : 3));
         UiPreset palette = Palette.preset(this);
+        content.setBackground(AppDialogs.frost(this, compact || Palette.dark(this),
+                palette.isLiquidGlass() ? 24 : 18));
         if (palette.isLiquidGlass()) {
-            boolean darkSurface = compact || Palette.dark(this);
-            content.setBackground(LiquidGlass.surface(this, LiquidGlass.Material.CLEAR, 24, darkSurface, 0));
             content.setElevation(dp(8));
             content.setClipToOutline(true);
-        } else {
-            content.setBackground(compact ? Ui.outline(this, Glass.withAlpha(palette.card(true), 222), 0x604b5848, 18)
-                    : Ui.outline(this, Palette.cardBg(this), Palette.divider(this), 18));
         }
         content.setClickable(true); // Empty areas of the toolbar are not taps on the picture.
         if (horizontalSafeArea) holder.setOnApplyWindowInsetsListener((v, insets) -> {

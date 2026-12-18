@@ -31,6 +31,49 @@ public class GlassMathTest {
     private static int red(int c)   { return (c >> 16) & 0xFF; }
     private static int lum(int c)   { return red(c); }
 
+    private static double linear(double channel) {
+        double s = channel / 255;
+        return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    }
+
+    private static double luminance(int color, int behind) {
+        double a = alpha(color) / 255.0, base = behind * (1 - a);
+        return 0.2126 * linear(red(color) * a + base)
+                + 0.7152 * linear(((color >>> 8) & 255) * a + base)
+                + 0.0722 * linear((color & 255) * a + base);
+    }
+
+    private static void checkDialogs() {
+        // 对比纯黑与纯白底图，甚至不计入外围遮罩和系统虚化带来的改善。
+        boolean opaque = true, dense = true;
+        double minimum = 21;
+        String worst = "";
+        for (UiPreset preset : UiPreset.values()) {
+            for (boolean dark : new boolean[]{false, true}) {
+                for (boolean blurred : new boolean[]{false, true}) {
+                    for (int color : preset.dialogColors(dark, blurred)) {
+                        if (!blurred || !preset.isLiquidGlass()) opaque &= alpha(color) == 255;
+                        else dense &= alpha(color) >= 240 && alpha(color) < 255;
+                        for (int behind : new int[]{0, 255}) {
+                            double bg = luminance(color, behind);
+                            for (int text : new int[]{preset.text(dark), preset.secondary(dark)}) {
+                                double fg = luminance(text, 0);
+                                double ratio = (Math.max(bg, fg) + 0.05) / (Math.min(bg, fg) + 0.05);
+                                if (ratio < minimum) {
+                                    minimum = ratio;
+                                    worst = preset.id + (dark ? " 深色" : " 浅色");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        check("弹窗未虚化时完全遮住底图，纸感始终不透明", opaque, "");
+        check("玻璃弹窗开启虚化时不透明度至少 94%", dense, "");
+        check("弹窗主次文字对比度至少 4.5:1", minimum >= 4.5, worst + " " + minimum);
+    }
+
     /** 填满整张图 */
     private static int[] fill(int w, int h, int color) {
         int[] px = new int[w * h];
@@ -39,6 +82,7 @@ public class GlassMathTest {
     }
 
     public static void main(String[] args) {
+        checkDialogs();
         System.out.println("=== Glass.boxBlur 数学验证 ===");
 
         // ===== 用例 1：一个白点被摊开 =====

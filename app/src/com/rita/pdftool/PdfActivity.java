@@ -234,6 +234,7 @@ public class PdfActivity extends BaseActivity
         chapterLabel = findViewById(R.id.chapter_label);
         dimView = findViewById(R.id.dim_view);
         loadingPanel = findViewById(R.id.loading_panel);
+        AppDialogs.styleReaderLoading(loadingPanel);
         applyEdgeToEdge();
         setupGlassBars();
         overallProgress = ReaderTopBar.addProgress(findViewById(R.id.pdf_root), statusBarHeight());
@@ -1107,14 +1108,7 @@ public class PdfActivity extends BaseActivity
         int ph = dp(16), pv = dp(10);
         tv.setPadding(ph, pv, ph, pv);
 
-        android.graphics.drawable.GradientDrawable bg =
-                new android.graphics.drawable.GradientDrawable();
-        // 和阅读页上下栏同一个暖墨色（Glass.READER_BAR_SOLID = #1B1712），
-        // 只是这里要一点透明度：它是浮在内容上的，不该像栏那样完全断开画面。
-        bg.setColor(Palette.preset(this).background(true));
-        bg.setCornerRadius(dp(22));
-        bg.setStroke(dp(1), 0x33FFFFFF);
-        tv.setBackground(bg);
+        tv.setBackground(AppDialogs.frost(this, true, 22));
         tv.setElevation(dp(6));
 
         tv.setAlpha(0f);

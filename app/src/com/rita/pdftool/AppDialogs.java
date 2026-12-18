@@ -4,11 +4,16 @@ import android.app.AlertDialog;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
+import android.os.Build;
 import android.view.View;
 import android.view.Window;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.TextView;
+
+import java.util.function.Consumer;
 
 /** 应用弹窗统一使用当前预设的明暗调色板；保留原生列表和输入行为。 */
 final class AppDialogs {
@@ -41,21 +46,8 @@ final class AppDialogs {
 
     private static void style(AlertDialog dialog) {
         Context c = dialog.getContext();
-        boolean liquid = Palette.isLiquid(c);
         Window window = dialog.getWindow();
-        if (window != null) {
-            // https://developer.android.com/reference/android/view/Window#setBackgroundDrawable(android.graphics.drawable.Drawable)
-            if (liquid) {
-                window.setBackgroundDrawable(new InsetDrawable(
-                        LiquidGlass.surface(c, LiquidGlass.Material.CLEAR, 26),
-                        Ui.dp(c, 16), Ui.dp(c, 6), Ui.dp(c, 16), Ui.dp(c, 6)));
-                LiquidGlassShader.applyDialogBackdropBlur(window, Ui.dp(c, 20));
-            } else {
-                window.setBackgroundDrawable(new InsetDrawable(
-                        Ui.outline(c, Palette.pageBg(c), Palette.divider(c), Palette.radius(c)),
-                        Ui.dp(c, 20), Ui.dp(c, 6), Ui.dp(c, 20), Ui.dp(c, 6)));
-            }
-        }
+        if (window != null) stylePanel(window, c);
         TextView message = dialog.findViewById(android.R.id.message);
         if (message != null) {
             message.setTextColor(Palette.textMain(c));
@@ -65,6 +57,86 @@ final class AppDialogs {
         styleButton(dialog, DialogInterface.BUTTON_NEGATIVE);
         styleButton(dialog, DialogInterface.BUTTON_NEUTRAL);
         styleButton(dialog, DialogInterface.BUTTON_POSITIVE);
+    }
+
+    private static void stylePanel(Window window, Context c) {
+        boolean dark = Palette.dark(c);
+        boolean liquid = Palette.isLiquid(c);
+        GradientDrawable panel = frost(c, dark, liquid ? 26 : Palette.radius(c));
+        int x = Ui.dp(c, liquid ? 16 : 20), y = Ui.dp(c, 6);
+        window.setBackgroundDrawable(new InsetDrawable(panel, x, y, x, y));
+        blurBehind(window, c, panel, dark);
+    }
+
+    /** 同一窗口内的浮层不能模糊宿主，直接使用磨砂弹窗的不透明底色。 */
+    static GradientDrawable frost(Context c, boolean dark, int radiusDp) {
+        UiPreset preset = Palette.preset(c);
+        GradientDrawable panel = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                preset.dialogColors(dark, false));
+        panel.setCornerRadius(Ui.dp(c, radiusDp));
+        int rim = preset.isLiquidGlass() ? (dark ? 0x38ffffff : 0xeeffffff) : preset.divider(dark);
+        panel.setStroke(Math.max(1, Ui.dp(c, 0.75f)), rim);
+        return panel;
+    }
+
+    static void styleReaderLoading(View panel) {
+        Context c = panel.getContext();
+        panel.setBackground(frost(c, Palette.dark(c), 0));
+        TextView message = panel.findViewById(R.id.loading_text);
+        if (message != null) message.setTextColor(Palette.textSub(c));
+    }
+
+    /** 总览和大图需要完整的手势区域，背景铺满窗口，不使用普通弹窗的内缩与描边。 */
+    static void styleViewer(Window window, Context c, boolean dark) {
+        if (window == null) return;
+        GradientDrawable panel = frost(c, dark, 0);
+        panel.setStroke(0, 0);
+        window.setBackgroundDrawable(panel);
+        window.setDimAmount(dark ? .56f : .46f);
+        blurBehind(window, c, panel, dark);
+    }
+
+    private static void blurBehind(Window window, Context c, GradientDrawable panel, boolean dark) {
+        // 只模糊窗口后面的内容，前景文字、勾选框和按钮照常绘制。
+        // https://source.android.com/docs/core/display/window-blurs
+        if (Build.VERSION.SDK_INT < 31) return;
+        UiPreset preset = Palette.preset(c);
+        try {
+            WindowManager.LayoutParams params = window.getAttributes();
+            params.flags |= WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
+            // api-guard: 31
+            params.setBlurBehindRadius(Math.min(30, Ui.dp(c, 8)));
+            window.setAttributes(params);
+            if (!preset.isLiquidGlass()) return;
+            // api-guard: 31
+            window.setBackgroundBlurRadius(Math.min(110, Ui.dp(c, 28)));
+        } catch (RuntimeException | LinkageError unsupported) {
+            return; // 底色已经不透明。
+        }
+
+        // 系统可能在弹窗显示期间关闭模糊。跟随窗口挂载状态，保留业务层的关闭回调。
+        WindowManager manager = window.getWindowManager();
+        View decor = window.getDecorView();
+        Consumer<Boolean> update = enabled ->
+                panel.setColors(preset.dialogColors(dark, Boolean.TRUE.equals(enabled)));
+        View.OnAttachStateChangeListener binding = new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View view) {
+                try {
+                    // api-guard: 31
+                    manager.addCrossWindowBlurEnabledListener(update);
+                } catch (RuntimeException | LinkageError unsupported) {
+                    update.accept(false);
+                }
+            }
+            @Override public void onViewDetachedFromWindow(View view) {
+                try {
+                    // api-guard: 31
+                    manager.removeCrossWindowBlurEnabledListener(update);
+                } catch (RuntimeException | LinkageError ignored) { }
+            }
+        };
+        decor.addOnAttachStateChangeListener(binding);
+        if (decor.isAttachedToWindow()) binding.onViewAttachedToWindow(decor);
     }
 
     private static void styleButton(AlertDialog dialog, int which) {

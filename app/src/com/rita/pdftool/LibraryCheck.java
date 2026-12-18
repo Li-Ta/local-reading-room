@@ -14,6 +14,9 @@ final class LibraryCheck {
         InputStream open() throws IOException;
         boolean unchanged() throws IOException;
     }
+    interface LocalFile extends Source {
+        void deleteFile() throws IOException;
+    }
     interface Monitor {
         boolean cancelled();
         void progress(String label, int done, int total);
@@ -36,10 +39,38 @@ final class LibraryCheck {
     }
     static final class Result {
         final List<List<Entry>> duplicates = new ArrayList<>();
+        // Only confirmed duplicates retain their scan-time digest for explicit removal.
+        final Map<Entry,String> digests = new HashMap<>();
         final List<List<Entry>> similar = new ArrayList<>();
         final Map<Entry,String> issues = new LinkedHashMap<>();
         long redundant;
         int skippedFolders, skippedSize;
+
+        /** Apply all successful deletions in one pass, without rehashing unrelated files. */
+        void forget(Set<Entry> removed) {
+            if (removed.isEmpty()) return;
+            for (Entry file : removed) {
+                digests.remove(file);
+                issues.remove(file);
+            }
+            redundant = 0;
+            duplicates.removeIf(group -> {
+                group.removeIf(removed::contains);
+                if (group.size() >= 2) {
+                    redundant += extra(group);
+                    return false;
+                }
+                for (Entry single : group) digests.remove(single);
+                return true;
+            });
+            duplicates.sort((a,b) -> Long.compare(extra(b), extra(a)));
+            similar.removeIf(names -> {
+                if (!names.removeIf(removed::contains)) return false;
+                if (names.size() < 2) return true;
+                String first = digests.get(names.get(0));
+                return first != null && names.stream().allMatch(e -> first.equals(digests.get(e)));
+            });
+        }
     }
     private static final Pattern COPY = Pattern.compile(
             "(?:[\\s_.-]*(?:副本|copy|复件)(?:[\\s_-]*\\d+)?|\\s*[（(]\\d+[）)])+$");
@@ -109,7 +140,8 @@ final class LibraryCheck {
             digest(file, false, full, result);
         }
         Map<Entry,List<Entry>> matched = new HashMap<>();
-        for (List<Entry> group : full.values()) {
+        for (Map.Entry<String,List<Entry>> match : full.entrySet()) {
+            List<Entry> group = match.getValue();
             if (group.size() < 2) continue;
             for (Iterator<Entry> it = group.iterator(); it.hasNext();) {
                 check(monitor);
@@ -122,7 +154,10 @@ final class LibraryCheck {
             if (group.size() < 2) continue;
             result.duplicates.add(group);
             result.redundant += extra(group);
-            for (Entry file : group) matched.put(file, group);
+            for (Entry file : group) {
+                matched.put(file, group);
+                result.digests.put(file, match.getKey());
+            }
         }
         result.duplicates.sort((a,b) -> Long.compare(extra(b), extra(a)));
         for (List<Entry> group : names.values()) {
@@ -140,24 +175,31 @@ final class LibraryCheck {
 
     private void digest(Entry file, boolean sample, Map<String,List<Entry>> groups, Result result) {
         try {
-            if (!file.source.unchanged()) throw new IOException();
-            sha.reset();
-            long left = sample ? 8192 : file.bytes;
-            try (InputStream in = file.source.open()) {
-                while (left > 0) {
-                    check(monitor);
-                    int n = in.read(buffer, 0, (int)Math.min(buffer.length, left));
-                    if (n <= 0) throw new IOException();
-                    sha.update(buffer, 0, n);
-                    left -= n;
-                }
-                if (!sample && in.read() != -1) throw new IOException();
-            }
-            if (!file.source.unchanged()) throw new IOException();
-            add(groups, file.bytes + ":" + Arrays.toString(sha.digest()), file);
+            add(groups, fingerprint(file, sample, null), file);
         } catch (IOException | SecurityException e) {
             result.issues.put(file, "文件变动、读取不完整或授权失效");
         }
+    }
+
+    String fingerprint(Entry file, boolean sample, String progress) throws IOException {
+        check(monitor);
+        if (!file.source.unchanged()) throw new IOException();
+        sha.reset();
+        long left = sample ? 8192 : file.bytes;
+        try (InputStream in = file.source.open()) {
+            while (left > 0) {
+                check(monitor);
+                int n = in.read(buffer, 0, (int)Math.min(buffer.length, left));
+                if (n <= 0) throw new IOException();
+                sha.update(buffer, 0, n);
+                left -= n;
+                if (progress != null)
+                    monitor.progress(progress, (int)(100.0 * (file.bytes - left) / file.bytes), 100);
+            }
+            if (!sample && in.read() != -1) throw new IOException();
+        }
+        if (!file.source.unchanged()) throw new IOException();
+        return file.bytes + ":" + Arrays.toString(sha.digest());
     }
 
     private void inspect(Entry file, Result result) throws IOException {
