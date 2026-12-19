@@ -2,7 +2,7 @@
 
 > 面向「要改这个项目的人」（包括三个月后的自己）。
 > 项目历史与逐版变更见 [`../CHANGELOG.md`](../CHANGELOG.md)。
-> 本文以 v1.25.7（189）源码为基准。历史条目保留当时的实现，当前验证结果见[维护记录](maintenance.md)。
+> 本文以 v1.25.8（190）源码为基准。历史条目保留当时的实现，当前验证结果见[维护记录](maintenance.md)。
 
 ---
 
@@ -28,10 +28,10 @@ app/src/com/rita/pdftool/          Java 扁平包
 
 `ComicEngine` 也挂在同一个抽象层下，漫画可复用 PDF 的阅读器和封面渲染链路。`ThumbLoader` 另有 EPUB 封面分支：直接读取书内封面，不经过 `PdfEngine`。
 
-### v1.25.6 – v1.25.7 · WebP 动图适配、漫画内联动图与新仓库更新通道
+### v1.25.6 – v1.25.8 · WebP 动图适配、漫画内联动图与新仓库更新通道
 
 - **动图识别与索引缓存（v1.25.6）**：`ImageHeaderProbe` 扩展 `ANIM_NONE / ANIM_GIF / ANIM_WEBP`，解析 WebP `VP8X` 动画标志位（bit 1，`0x02`）并提供完整字节的 `ANIM`/`ANMF` 块校验，严格区分动图 WebP 与静态 WebP（`VP8 ` / `VP8L` / 未置动画位的 `VP8X`）。`ComicIndex` 缓存版本升至 `v4`（`VERSION = 3`），随尺寸一并落盘 `anim[]`，`ComicEngine` 按内容魔数（不依赖文件后缀）暴露 `animatedPageType` 与 `canInlineAnimate`。
-- **漫画内联动图与大图预览（v1.25.6）**：`ReaderImageViewer` 在 Android 9+（API 28+）通过 `ImageDecoder.decodeDrawable` 统一解码播放 GIF 与动图 WebP，按格式绘制 `GIF` / `WEBP` 角标并保留原名与原格式导出。`PdfView` 在漫画模式下对屏幕内可见的非切片动图页直接内联播放（最多同时保留 2 页原生 `AnimatedImageDrawable`，支持缩放与夜间反色，跳过对动图页的自动裁白边，滚出视口、切后台或弹出大图预览时自动 `stop()` 停帧），由 `Prefs.isComicAnimAutoPlay()`（`comic_anim_autoplay`，默认开启）控制，可在漫画「显示设置」及「更多 → 排版与阅读 → 翻页与自动阅读」中切换；Android 7–8 及超过 16 MB 的超大动图自动回退静态首帧。
+- **漫画内联动图与大图预览（v1.25.6 / v1.25.8）**：`ReaderImageViewer` 在 Android 9+（API 28+）通过 `ImageDecoder.decodeDrawable` 统一解码播放 GIF 与动图 WebP，按格式绘制 `GIF` / `WEBP` 角标并保留原名与原格式导出。`PdfView` 在漫画模式下对屏幕内可见的非切片动图页按离屏幕中心距离选出至多 4 页活跃播放、缓存上限 6 槽（优先淘汰屏幕外页面，彻底杜绝同屏多动图互踢抽搐），仅在解码完成与状态变化时异步调 `start()`/`stop()` 并绘制纸底色与全视图 `invalidateDrawable`；支持缩放与夜间反色、跳过自动裁白边，由 `Prefs.isComicAnimAutoPlay()`（`comic_anim_autoplay`，默认开启）控制，Android 7–8 及超过 16 MB 的超大动图自动回退静态首帧。
 - **EPUB 插图与 PDF 动图附件（v1.25.6）**：`NovelTextView` 按检测结果标注 `GIF` / `WEBP` 角标；Rust 侧 `gif_core.rs` 扩展提取 `.webp` / `image/webp` 嵌入附件并在入列前过滤静态 WebP。
 - **应用内更新仓库迁移（v1.25.7）**：`GitHubUpdate.REPO` 切换至 `RitaLosveth/local-reading-room`，使禁用自动重定向的 `releases/latest` 查询直接命中 `HTTP 200` 并通过下载前缀校验。
 

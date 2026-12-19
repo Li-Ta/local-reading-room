@@ -1,9 +1,12 @@
 本地阅览室 · 使用说明
 ====================
 
-版本 1.25.7 · 安卓 7.0 及以上
+版本 1.25.8 · 安卓 7.0 及以上
 仅支持 ARM64 设备（arm64-v8a）。
 
+
+【1.25.8 更新】
+· 修复漫画阅读页动图滑到主页面后抽搐的问题：按离屏幕中心距离优先锁定主页面动图，将缓存扩展至 6 槽且绝不淘汰当前活跃页，避免同屏多张动图互相挤出；同时将状态设置与启停调度移出绘制热路径并补充纸底色。
 
 【1.25.7 更新】
 · 应用内更新检查与下载通道同步迁移至新仓库 RitaLosveth/local-reading-room，安装本版后可正常通过「更多 → 关于 → 检查更新」检测和下载后续正式版。
@@ -50,9 +53,9 @@
 一、怎么装
 ----------
 
-1. 在 GitHub 正式版页面下载 local-reading-room-v1.25.7.apk，或把本地的 本地阅览室-v1.25.7.apk 传到手机上。两者内容相同。
-   https://github.com/RitaLosveth/local-reading-room/releases/tag/v1.25.7
-   APK 的 SHA-256 为 56db7780532a0c4c43090a6b7025f867b7d51a61a6506bf5e4f23c9a080ffbca。
+1. 在 GitHub 正式版页面下载 local-reading-room-v1.25.8.apk，或把本地的 本地阅览室-v1.25.8.apk 传到手机上。两者内容相同。
+   https://github.com/RitaLosveth/local-reading-room/releases/tag/v1.25.8
+   APK 的 SHA-256 为 461b868f997ea855fda7ccfe1e2cc9832ba718dcc24371e69eaea621010f5e67。
 2. 点开这个文件，按提示允许「安装未知应用」
 3. 在桌面找到「本地阅览室」。默认图标是暖白底上的绿封面书，带一个铜色书签。
 

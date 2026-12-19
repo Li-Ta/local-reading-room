@@ -3,6 +3,16 @@
 > 逐版变更，**新到旧**。架构与线程模型的说明在 [`docs/architecture.md`](docs/architecture.md)。
 > README 只留定位、构建、实测数据与踩坑记录。
 
+## 1.25.8（190，2026-12-19）· 修复漫画阅读页动图滑到主页面后抽搐
+
+- **修复漫画内联动图抽搐**：将同屏活跃动图配额与缓存上限提升为 4 活跃 / 6 缓存（按离屏幕中心距离优先锁定主页面，淘汰时严格优先移除屏幕外页面），彻底消除同屏多张动图互相挤出缓存、反复闪回静态首帧重播的问题。
+- **优化动图绘制稳定性**：将 `setBounds`、`setColorFilter` 与 `start()`/`stop()` 移出 `PdfView.onDraw` 热路径（改为解码完成与状态变化时异步调度），为动图区域补充纸底色并覆写 `invalidateDrawable` 保证全区域平滑刷新。
+
+### 安装包校验
+
+- [下载 local-reading-room-v1.25.8.apk](https://github.com/RitaLosveth/local-reading-room/releases/download/v1.25.8/local-reading-room-v1.25.8.apk)（53,838,589 字节）
+- SHA-256 为 `461b868f997ea855fda7ccfe1e2cc9832ba718dcc24371e69eaea621010f5e67`。
+
 ## 1.25.7（189，2026-12-19）· 更新仓库地址与应用内更新通道
 
 - **同步新 GitHub 仓库地址**：将应用内更新检查与下载通道（`GitHubUpdate`）以及文档链接统一迁移至 `RitaLosveth/local-reading-room`，修复仓库改名后应用内检查更新受 301 重定向和地址校验拦截的问题。

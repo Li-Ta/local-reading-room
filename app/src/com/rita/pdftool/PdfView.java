@@ -530,17 +530,27 @@ public class PdfView extends View {
 
     // ---------- 复用对象 ----------
     private final Paint bmpPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final Paint animBgPaint = new Paint();
     private final Paint gifBadge = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final android.util.SparseIntArray comicAnimTypes = new android.util.SparseIntArray();
     private final java.util.Set<Integer> pendingComicAnims = new java.util.HashSet<>();
-    private static final int MAX_ANIMATED_PAGES = 2;
+    private static final int MAX_ACTIVE_ANIMATED = 4;
+    private static final int MAX_ANIMATED_PAGES = 6;
     private volatile boolean comicAnimAutoPlay = true;
     private boolean animationPaused = false;
-    private final java.util.LinkedHashMap<Integer, android.graphics.drawable.Drawable> animatedPages =
-            new java.util.LinkedHashMap<>(4, 0.75f, true);
+    private final java.util.HashMap<Integer, android.graphics.drawable.Drawable> animatedPages =
+            new java.util.HashMap<>();
+    private final android.util.SparseLongArray animatedTouchSeq = new android.util.SparseLongArray();
+    private long animatedFrameSeq = 0L;
     private final java.util.Set<Integer> pendingAnimatedPages = new java.util.HashSet<>();
     private final java.util.Set<Integer> failedAnimatedPages = new java.util.HashSet<>();
     private final android.util.SparseBooleanArray visibleAnimatedPages = new android.util.SparseBooleanArray();
+    private final android.util.SparseIntArray visibleAnimDist = new android.util.SparseIntArray();
+    private boolean syncAnimatedScheduled = false;
+    private final Runnable syncAnimatedTask = () -> {
+        syncAnimatedScheduled = false;
+        syncAnimatedPlayback();
+    };
     private final Paint bgPaint = new Paint();
     private final Paint hudPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint phPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -913,13 +923,23 @@ public class PdfView extends View {
     }
 
     private void clearAnimatedPages() {
+        MAIN_HANDLER.removeCallbacks(syncAnimatedTask);
+        syncAnimatedScheduled = false;
         for (android.graphics.drawable.Drawable d : animatedPages.values()) {
             releaseAnimatedDrawable(d);
         }
         animatedPages.clear();
+        animatedTouchSeq.clear();
         pendingAnimatedPages.clear();
         failedAnimatedPages.clear();
         visibleAnimatedPages.clear();
+        visibleAnimDist.clear();
+    }
+
+    private void scheduleSyncAnimatedPlayback() {
+        if (syncAnimatedScheduled) return;
+        syncAnimatedScheduled = true;
+        MAIN_HANDLER.post(syncAnimatedTask);
     }
 
     private void syncAnimatedPlayback() {
@@ -938,12 +958,103 @@ public class PdfView extends View {
         }
     }
 
+    /**
+     * 每帧绘制后统一裁决本帧活跃动图页：
+     * 1) 仅选离屏幕中心最近的最多 MAX_ACTIVE_ANIMATED 页作为活跃播放集合；
+     * 2) 仅为活跃集合中尚未加载的页发起异步解码（绝不与边缘页互踢）；
+     * 3) 仅当存在运行状态不一致时，异步触发一次 start()/stop()，避免在 onDraw 内重入 invalidateSelf()。
+     */
+    private void reconcileAnimatedAfterDraw() {
+        visibleAnimatedPages.clear();
+        int count = visibleAnimDist.size();
+        if (count > 0) {
+            if (count <= MAX_ACTIVE_ANIMATED) {
+                for (int i = 0; i < count; i++) {
+                    visibleAnimatedPages.put(visibleAnimDist.keyAt(i), true);
+                }
+            } else {
+                // 从少量可见页中挑选距离屏幕中心最近的 MAX_ACTIVE_ANIMATED 页
+                for (int pick = 0; pick < MAX_ACTIVE_ANIMATED; pick++) {
+                    int bestPage = -1;
+                    int bestDist = Integer.MAX_VALUE;
+                    for (int i = 0; i < count; i++) {
+                        int page = visibleAnimDist.keyAt(i);
+                        if (visibleAnimatedPages.get(page, false)) continue;
+                        int dist = visibleAnimDist.valueAt(i);
+                        if (dist < bestDist) {
+                            bestDist = dist;
+                            bestPage = page;
+                        }
+                    }
+                    if (bestPage < 0) break;
+                    visibleAnimatedPages.put(bestPage, true);
+                }
+            }
+        }
+
+        boolean canDecode = comicAnimAutoPlay && !animationPaused && !flinging
+                && android.os.Build.VERSION.SDK_INT >= 28
+                && isAttachedToWindow() && getWindowVisibility() == VISIBLE;
+        if (canDecode) {
+            for (int i = 0; i < visibleAnimatedPages.size(); i++) {
+                int page = visibleAnimatedPages.keyAt(i);
+                if (!animatedPages.containsKey(page) && !failedAnimatedPages.contains(page)) {
+                    enqueueAnimatedPage(page);
+                }
+            }
+        }
+
+        boolean active = comicAnimAutoPlay && !animationPaused
+                && isAttachedToWindow() && getWindowVisibility() == VISIBLE;
+        for (java.util.Map.Entry<Integer, android.graphics.drawable.Drawable> entry : animatedPages.entrySet()) {
+            android.graphics.drawable.Drawable d = entry.getValue();
+            if (!(d instanceof android.graphics.drawable.Animatable)) continue;
+            boolean running = ((android.graphics.drawable.Animatable) d).isRunning();
+            boolean shouldRun = active && visibleAnimatedPages.get(entry.getKey(), false);
+            if (running != shouldRun) {
+                scheduleSyncAnimatedPlayback();
+                break;
+            }
+        }
+    }
+
+    /** 腾出一个缓存槽位：优先淘汰不在屏幕活跃集合内的最老条目；绝不踢掉离屏幕中心更近的活跃页。 */
+    private boolean evictAnimatedSlotFor(int incomingPage) {
+        if (animatedPages.size() < MAX_ANIMATED_PAGES) return true;
+        int victim = -1;
+        long oldestSeq = Long.MAX_VALUE;
+        for (Integer page : animatedPages.keySet()) {
+            if (visibleAnimatedPages.get(page, false)) continue;
+            long seq = animatedTouchSeq.get(page, 0L);
+            if (seq < oldestSeq) {
+                oldestSeq = seq;
+                victim = page;
+            }
+        }
+        if (victim < 0) {
+            int incomingDist = visibleAnimDist.get(incomingPage, Integer.MAX_VALUE);
+            int farthestDist = -1;
+            for (Integer page : animatedPages.keySet()) {
+                int dist = visibleAnimDist.get(page, Integer.MAX_VALUE);
+                if (dist > farthestDist) {
+                    farthestDist = dist;
+                    victim = page;
+                }
+            }
+            if (victim < 0 || incomingDist >= farthestDist) return false;
+        }
+        android.graphics.drawable.Drawable removed = animatedPages.remove(victim);
+        animatedTouchSeq.delete(victim);
+        releaseAnimatedDrawable(removed);
+        return true;
+    }
+
     private void enqueueAnimatedPage(int index) {
         if (android.os.Build.VERSION.SDK_INT < 28 || !comicAnimAutoPlay || animationPaused) return;
         if (animatedPages.containsKey(index) || failedAnimatedPages.contains(index)) return;
         if (pendingAnimatedPages.size() >= 2 || !pendingAnimatedPages.add(index)) return;
         final int docSeq = openSeq;
-        final int maxEdge = Math.max(960, Math.min(1600, Math.max(getWidth(), getHeight())));
+        final int maxEdge = Math.max(800, Math.min(1280, Math.max(getWidth(), getHeight())));
         requestReaderData(e -> {
             if (!(e instanceof ComicEngine)) return null;
             ComicEngine ce = (ComicEngine) e;
@@ -968,16 +1079,16 @@ public class PdfView extends View {
                             && decoded.getIntrinsicWidth() > 0 && decoded.getIntrinsicHeight() > 0) {
                         android.graphics.drawable.Drawable prev = animatedPages.remove(index);
                         if (prev != null) releaseAnimatedDrawable(prev);
-                        while (animatedPages.size() >= MAX_ANIMATED_PAGES) {
-                            java.util.Iterator<java.util.Map.Entry<Integer, android.graphics.drawable.Drawable>> it =
-                                    animatedPages.entrySet().iterator();
-                            if (!it.hasNext()) break;
-                            java.util.Map.Entry<Integer, android.graphics.drawable.Drawable> eldest = it.next();
-                            it.remove();
-                            releaseAnimatedDrawable(eldest.getValue());
+                        if (!evictAnimatedSlotFor(index)) {
+                            releaseAnimatedDrawable(decoded);
+                            return;
                         }
+                        decoded.setBounds(0, 0, decoded.getIntrinsicWidth(), decoded.getIntrinsicHeight());
+                        decoded.setColorFilter(bmpPaint.getColorFilter());
                         decoded.setCallback(PdfView.this);
                         animatedPages.put(index, decoded);
+                        animatedTouchSeq.put(index, ++animatedFrameSeq);
+                        scheduleSyncAnimatedPlayback();
                         invalidate();
                     } else {
                         releaseAnimatedDrawable(decoded);
@@ -996,6 +1107,15 @@ public class PdfView extends View {
             }
         }
         return super.verifyDrawable(who);
+    }
+
+    @Override
+    public void invalidateDrawable(android.graphics.drawable.Drawable drawable) {
+        if (verifyDrawable(drawable)) {
+            invalidate();
+            return;
+        }
+        super.invalidateDrawable(drawable);
     }
 
     @Override
@@ -1375,6 +1495,10 @@ public class PdfView extends View {
             bmpPaint.setColorFilter(new android.graphics.ColorMatrixColorFilter(cm));
         } else {
             bmpPaint.setColorFilter(null);
+        }
+        android.graphics.ColorFilter cf = bmpPaint.getColorFilter();
+        for (android.graphics.drawable.Drawable d : animatedPages.values()) {
+            d.setColorFilter(cf);
         }
         invalidate();
     }
@@ -2490,10 +2614,11 @@ public class PdfView extends View {
         // 代价是每帧一次二分（O(log n)），相比一帧的绘制开销可以忽略。
         if (vertical) updateCurrentByScroll();
 
-        visibleAnimatedPages.clear();
+        visibleAnimDist.clear();
+        animatedFrameSeq++;
         if (vertical) drawVertical(canvas);
         else drawHorizontal(canvas);
-        syncAnimatedPlayback();
+        reconcileAnimatedAfterDraw();
         drawHud(canvas);
     }
 
@@ -2783,6 +2908,9 @@ public class PdfView extends View {
         boolean drewAnimated = false;
         if (animType != ImageHeaderProbe.ANIM_NONE && comicAnimAutoPlay
                 && android.os.Build.VERSION.SDK_INT >= 28) {
+            int centerDist = Math.round(Math.abs((top + h * 0.5f) - getHeight() * 0.5f)
+                    + Math.abs((left + w * 0.5f) - getWidth() * 0.5f));
+            visibleAnimDist.put(index, centerDist);
             android.graphics.drawable.Drawable animDrawable = animatedPages.get(index);
             if (animDrawable instanceof android.graphics.drawable.Animatable
                     && animDrawable.getIntrinsicWidth() > 0 && animDrawable.getIntrinsicHeight() > 0) {
@@ -2790,18 +2918,15 @@ public class PdfView extends View {
                 float s = Math.min(w / iw, h / ih);
                 float dw = iw * s, dh = ih * s;
                 float dx = left + (w - dw) / 2f, dy = top + (h - dh) / 2f;
-                animDrawable.setColorFilter(bmpPaint.getColorFilter());
-                animDrawable.setBounds(0, 0, iw, ih);
+                animBgPaint.setColor(nightInvert ? 0xFF000000 : 0xFFFFFFFF);
+                canvas.drawRect(dx, dy, dx + dw, dy + dh, animBgPaint);
                 int save = canvas.save();
                 canvas.translate(dx, dy);
                 canvas.scale(s, s);
                 animDrawable.draw(canvas);
                 canvas.restoreToCount(save);
-                visibleAnimatedPages.put(index, true);
+                animatedTouchSeq.put(index, animatedFrameSeq);
                 drewAnimated = true;
-            } else if (!flinging && !animationPaused
-                    && isAttachedToWindow() && getWindowVisibility() == VISIBLE) {
-                enqueueAnimatedPage(index);
             }
         }
         if (!drewAnimated) {

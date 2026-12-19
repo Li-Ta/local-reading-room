@@ -1,5 +1,19 @@
 # 项目维护与产物保留
 
+## 2026-12-19 · 本地阅览室 v1.25.8（190）
+
+本次修复漫画阅读页动图滑到主页面后抽搐的问题（`PdfView` 活跃动图配额扩展为 4 活跃 / 6 缓存且优先淘汰屏幕外页面、移出 `onDraw` 状态设置与同步启停、补充纸底色与全视图 `invalidateDrawable`），并完成正式发版与编译缓存清理。
+
+| 项目 | 结果 |
+| --- | --- |
+| 正式版 | [v1.25.8](https://github.com/RitaLosveth/local-reading-room/releases/tag/v1.25.8)，包名 `com.rita.pdftool`，架构 `arm64-v8a` |
+| 本地包 | `dist/本地阅览室-v1.25.8.apk`，53,838,589 字节，与 `app/build/final.apk` 一致 |
+| 发行附件 | `local-reading-room-v1.25.8.apk` |
+| APK SHA-256 | `461b868f997ea855fda7ccfe1e2cc9832ba718dcc24371e69eaea621010f5e67` |
+| 证书 SHA-256 | `c98759c2bb7a99c8eadbb3d664439c0157bc09c41e9da5fed4eddf69484d78af` |
+
+完整构建通过 6 套桌面回归测试、9 项构建安全检查、30 项界面契约检查、10 项图标检查、5 套 Rust 单测共 40 项、minSdk 24 源码与字节码双 API 守卫（337 个 class）、Android Lint、6 处版本口径检查、16 KiB ELF 对齐与签名核对，并在发版后清理本次新生成的编译中间缓存（保留 `app/build/final.apk`、`final.apk.idsig`、`signature-check.log`、`dist/本地阅览室-v1.25.8.apk`、`build/dependencies/` 与 `app/debug.keystore`）。
+
 ## 2026-12-19 · 本地阅览室 v1.25.7（189）
 
 本次汇总 v1.25.6（WebP 动图全链路适配与漫画阅读页内联动图播放）与 v1.25.7（应用内更新仓库迁移至 `RitaLosveth/local-reading-room`）的正式发行，并完成项目构建缓存清理与文档同步。本地包和 GitHub 附件仅文件名不同，均使用同一份签名产物。

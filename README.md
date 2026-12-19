@@ -4,9 +4,9 @@
 
 ## 下载与安装
 
-源码版本 **1.25.7**（189），支持 Android 7.0 及以上的 ARM64 设备（`arm64-v8a`）。
+源码版本 **1.25.8**（190），支持 Android 7.0 及以上的 ARM64 设备（`arm64-v8a`）。
 
-**[下载 v1.25.7 签名 APK](https://github.com/RitaLosveth/local-reading-room/releases/download/v1.25.7/local-reading-room-v1.25.7.apk)** · [最新正式版与校验值](https://github.com/RitaLosveth/local-reading-room/releases/latest) · [更新日志](CHANGELOG.md)
+**[下载 v1.25.8 签名 APK](https://github.com/RitaLosveth/local-reading-room/releases/download/v1.25.8/local-reading-room-v1.25.8.apk)** · [最新正式版与校验值](https://github.com/RitaLosveth/local-reading-room/releases/latest) · [更新日志](CHANGELOG.md)
 
 下载后在手机上打开 APK，按系统提示授权安装。已安装同签名版本的用户可以覆盖安装，继续使用原有的进度和收藏。
 
