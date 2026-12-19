@@ -1,12 +1,28 @@
 # 项目维护与产物保留
 
+## 2026-12-19 · 本地阅览室 v1.25.7（189）
+
+本次汇总 v1.25.6（WebP 动图全链路适配与漫画阅读页内联动图播放）与 v1.25.7（应用内更新仓库迁移至 `RitaLosveth/local-reading-room`）的正式发行，并完成项目构建缓存清理与文档同步。本地包和 GitHub 附件仅文件名不同，均使用同一份签名产物。
+
+| 项目 | 结果 |
+| --- | --- |
+| 正式版 | [v1.25.7](https://github.com/RitaLosveth/local-reading-room/releases/tag/v1.25.7)，包名 `com.rita.pdftool`，架构 `arm64-v8a` |
+| 本地包 | `dist/本地阅览室-v1.25.7.apk`，53,838,589 字节，与 `app/build/final.apk` 一致 |
+| 发行附件 | `local-reading-room-v1.25.7.apk`（公开 `releases/latest` 直连 HTTP 200 与下载校验通过） |
+| APK SHA-256 | `56db7780532a0c4c43090a6b7025f867b7d51a61a6506bf5e4f23c9a080ffbca` |
+| 证书 SHA-256 | `c98759c2bb7a99c8eadbb3d664439c0157bc09c41e9da5fed4eddf69484d78af` |
+| 已清理缓存 | 移除 **2,552 个生成文件**，释放 **1,632,218,571 字节（约 1,556.60 MiB / 1.52 GiB）**，覆盖 `rust/target/`、`rust/.cargo/`、`third_party/unrar/out/`、`tools/__pycache__/`、`build/local125/` 与 `app/build/` 编译中间产物 |
+| 保留项 | `app/build/final.apk`、`final.apk.idsig`、`signature-check.log`、`dist/本地阅览室-v1.25.7.apk`、`dist/SHA256.txt`、`app/debug.keystore` 与 `build/dependencies/` 下已校验的 LibVLC 3.7.7 依赖 |
+
+完整构建通过 6 套桌面回归测试（含新增的动图 WebP / 静态 WebP 边界校验）、9 项构建安全检查、30 项界面契约检查、10 项图标检查、5 套 Rust 单测共 40 项（含 `gif_attachment_test` 动图 WebP 附件与静态 WebP 过滤）、minSdk 24 源码（130 个 java）与字节码（337 个 class）双 API 守卫、Android Lint（No issues found）、6 处版本口径检查、16 KiB ELF 对齐与签名核对。清理前后全部保留产物的 SHA-256 均核验一致。
+
 ## 2026-12-18 · 本地阅览室 v1.25.5（187）
 
 本次正式发行合并 v1.25.0 至 v1.25.5 的更改。上一公开版本为 v1.24.69（181）。本地包和 GitHub 附件仅文件名不同，均使用同一份签名产物。
 
 | 项目 | 结果 |
 | --- | --- |
-| 正式版 | [v1.25.7](https://github.com/RitaLosveth/local-reading-room/releases/tag/v1.25.7)，包名 `com.rita.pdftool`，架构 `arm64-v8a` |
+| 正式版 | [v1.25.5](https://github.com/RitaLosveth/local-reading-room/releases/tag/v1.25.5)，包名 `com.rita.pdftool`，架构 `arm64-v8a` |
 | 本地包 | `dist/本地阅览室-v1.25.5.apk`，53,838,589 字节，与 `app/build/final.apk` 一致 |
 | 发行附件 | `local-reading-room-v1.25.5.apk` |
 | APK SHA-256 | `94cf93ee670e00ac981b9038cbadbd7778e4ba62f7104f323d60b5436f9db559` |
