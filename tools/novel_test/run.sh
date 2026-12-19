@@ -33,7 +33,9 @@ javac -encoding UTF-8 -nowarn -d "$OUT" \
       "$SCRIPT_DIR/ReaderExtrasTest.java" \
       "$SRC/EpubEntities.java" \
       "$SRC/NovelSource.java" \
+      "$SRC/NovelTextCleaner.java" \
       "$SRC/TxtNovelSource.java" \
+      "$SCRIPT_DIR/NovelTextCleanerTest.java" \
       "$SRC/EpubNovelSource.java" \
       "$SRC/NovelPagerLayout.java" \
       "$SRC/NovelPaper.java" \
@@ -64,3 +66,7 @@ echo "=== 运行：TXT 手动编码 ==="
 java -Dfile.encoding=UTF-8 -cp "$OUT" com.rita.pdftool.ReaderExtrasTest
 
 java -Dfile.encoding=UTF-8 -cp "$OUT" com.rita.pdftool.EpubRegressionTest
+
+echo
+echo "=== 运行：TXT 正文净化规则 ==="
+java -Dfile.encoding=UTF-8 -cp "$OUT" com.rita.pdftool.NovelTextCleanerTest

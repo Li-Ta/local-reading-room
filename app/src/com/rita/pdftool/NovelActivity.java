@@ -550,6 +550,9 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
             try { source.close(); } catch (Throwable ignored) { }
         }
         loaded = false;
+        if (s instanceof TxtNovelSource) {
+            ((TxtNovelSource) s).setCleaner(NovelTextCleaner.compile(Prefs.getNovelTxtCleaner()));
+        }
         source = s;
         applyBrightness();
         appliedResumeStyle = Prefs.effectiveNovelStyle(target);
@@ -1078,6 +1081,8 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         if (NovelSource.isTxt(path)) {
             items.add("TXT 编码");
             actions.add(this::chooseEncoding);
+            items.add("TXT 净化规则");
+            actions.add(this::openCleanerDialog);
         }
         items.add(Prefs.isAutoNext() ? "关闭读完自动接下一卷" : "开启读完自动接下一卷");
         actions.add(() -> {
@@ -1087,6 +1092,25 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         });
         AppDialogs.builder(this).setItems(items.toArray(new String[0]), (d, which) -> actions.get(which).run())
                 .setNegativeButton("关闭", null).show();
+    }
+
+    private void openCleanerDialog() {
+        if (!(source instanceof TxtNovelSource) || !loaded) return;
+        stopAuto();
+        TxtNovelSource txt = (TxtNovelSource) source;
+        int curChapter = view.chapter();
+        String rawSample = txt.rawText(curChapter);
+        new NovelCleanerDialog(this, rawSample, () -> {
+            if (source != txt || isFinishing() || isDestroyed()) return;
+            txt.setCleaner(NovelTextCleaner.compile(Prefs.getNovelTxtCleaner()));
+            int ch = view.chapter();
+            int pg = view.page();
+            float r = view.currentRatio();
+            view.setChapter(txt, ch);
+            view.restore(pg, r);
+            savePosition();
+            updateChrome();
+        }).show();
     }
 
     private void showChapterIllustrations(java.util.List<NovelSource.Illustration> pics) {

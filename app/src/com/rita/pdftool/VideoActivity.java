@@ -54,6 +54,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     private VideoPlayback playback;
     private VideoPlayback.State playbackState;
     private boolean opening, playRequested, compact, surfaceReady, waitingForPlay;
+    private boolean screenshotPending;
     private boolean portraitRequested;
     private FrameLayout frame;
     private VideoSwipeControls swipeControls;
@@ -283,6 +284,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
             for (TextView button : new TextView[]{lock,
                     key("收起", "收起播放控件", false, () -> setChrome(false))}) transport.addView(button, keyParams(false));
             top.addView(scaleButton, keyParams(false));
+            top.addView(key("截图", "截取当前画面", false, this::captureCurrentFrame), keyParams(false));
             top.addView(key("亮度", "画面亮度", false, this::pickBrightness), keyParams(false));
             top.addView(key("更多", "播放设置", false, () -> showMoreMenu(true)), keyParams(false));
         }
@@ -740,6 +742,79 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         }
     }
 
+    /** 截取当前视频渲染画面并无损保存为 PNG 至相册（Pictures/本地阅览室）。 */
+    private void captureCurrentFrame() {
+        if (locked || !foreground || screenshotPending) return;
+        SurfaceView target = surface;
+        if (!prepared || target == null || !target.getHolder().getSurface().isValid()) {
+            Toast.makeText(this, "当前画面尚未就绪，稍后再试", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        int sw = target.getWidth(), sh = target.getHeight();
+        if (sw <= 0 || sh <= 0) {
+            Toast.makeText(this, "当前画面尚未就绪，稍后再试", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final int maxEdge = 2560;
+        int outW = sw, outH = sh;
+        int longest = Math.max(sw, sh);
+        if (longest > maxEdge) {
+            outW = Math.max(1, Math.round(sw * (maxEdge / (float) longest)));
+            outH = Math.max(1, Math.round(sh * (maxEdge / (float) longest)));
+        }
+        final Bitmap bitmap;
+        try {
+            bitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
+        } catch (OutOfMemoryError oom) {
+            Toast.makeText(this, "内存不足，无法截取当前画面", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        capturePosition();
+        final String baseTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "video";
+        final String stamp = VideoHistory.time(Math.max(0, position)).replace(':', 'm') + "s";
+        final String suggested = baseTitle + "_" + stamp;
+        final android.content.Context app = getApplicationContext();
+        screenshotPending = true;
+        try {
+            // https://developer.android.com/reference/android/view/PixelCopy
+            android.view.PixelCopy.request(target, bitmap, result -> {
+                if (result != android.view.PixelCopy.SUCCESS) {
+                    screenshotPending = false;
+                    bitmap.recycle();
+                    if (!isFinishing() && !isDestroyed()) {
+                        Toast.makeText(this, "截取画面失败，请稍后重试", Toast.LENGTH_SHORT).show();
+                    }
+                    return;
+                }
+                ReaderImageViewer.decodeAsync(() -> {
+                    byte[] png = null;
+                    try {
+                        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(256 * 1024);
+                        if (bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                            png = out.toByteArray();
+                        }
+                    } catch (Throwable ignored) {
+                    } finally {
+                        try { bitmap.recycle(); } catch (Throwable ignored) { }
+                    }
+                    ImageExport.Result saved = (png == null || png.length == 0)
+                            ? new ImageExport.Result(false, "截图编码失败")
+                            : ImageExport.saveToGallery(app, suggested, png);
+                    ui.post(() -> {
+                        screenshotPending = false;
+                        if (!isFinishing() && !isDestroyed()) {
+                            Toast.makeText(this, saved.message, Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                });
+            }, ui);
+        } catch (IllegalArgumentException e) {
+            screenshotPending = false;
+            bitmap.recycle();
+            Toast.makeText(this, "当前画面不支持截取", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private void showTime(int shown) {
         String time = VideoHistory.time(shown) + " / " + (duration > 0 ? VideoHistory.time(duration) : "--:--");
         if (!time.contentEquals(clock.getText())) clock.setText(time);
@@ -909,6 +984,8 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         if (locked) return;
         java.util.List<String> labels = new java.util.ArrayList<>();
         java.util.List<Runnable> actions = new java.util.ArrayList<>();
+        labels.add("截取当前画面");
+        actions.add(this::captureCurrentFrame);
         labels.add(settings.autoNext() ? "关闭播完自动下一集" : "开启播完自动下一集");
         actions.add(this::toggleAutoNext);
         if (landscape) {

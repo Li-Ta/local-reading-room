@@ -59,8 +59,10 @@ javac -encoding UTF-8 -nowarn -cp "$PLATFORM" -d "$OUT" \
       "$PROJ/app/src/com/rita/pdftool/RenderQueue.java" \
       "$PROJ/app/src/com/rita/pdftool/ThumbQueue.java" \
       "$PROJ/app/src/com/rita/pdftool/ImageHeaderProbe.java" \
+      "$PROJ/app/src/com/rita/pdftool/ComicAnimScheduler.java" \
       "$PROJ/app/src/com/rita/pdftool/FileStatCache.java" \
       "$SCRIPT_DIR/ThumbQueueTest.java" \
+      "$SCRIPT_DIR/ComicAnimSchedulerTest.java" \
       "$PROJ/app/src/com/rita/pdftool/AutoScroller.java" \
       "$PROJ/app/src/com/rita/pdftool/BackupFormat.java" \
       "$PROJ/app/src/com/rita/pdftool/BookRelink.java" \
@@ -68,6 +70,7 @@ javac -encoding UTF-8 -nowarn -cp "$PLATFORM" -d "$OUT" \
       "$PROJ/app/src/com/rita/pdftool/NovelCharacters.java" \
       "$PROJ/app/src/com/rita/pdftool/EpubEntities.java" \
       "$PROJ/app/src/com/rita/pdftool/NovelSource.java" \
+      "$PROJ/app/src/com/rita/pdftool/NovelTextCleaner.java" \
       "$PROJ/app/src/com/rita/pdftool/TxtNovelSource.java" \
       "$PROJ/app/src/com/rita/pdftool/EpubNovelSource.java" \
       "$PROJ/app/src/com/rita/pdftool/Util.java" \
@@ -184,6 +187,10 @@ java -Dfile.encoding=UTF-8 -cp "$CP" com.rita.pdftool.ReaderChromeTest
 echo
 echo "=== 运行：缩略图 LIFO 队列与首图快路径 ==="
 java -Dfile.encoding=UTF-8 -cp "$CP" com.rita.pdftool.ThumbQueueTest
+
+echo
+echo "=== 运行：漫画内联动图调度状态机 ==="
+java -Dfile.encoding=UTF-8 -cp "$CP" com.rita.pdftool.ComicAnimSchedulerTest
 
 java -Dfile.encoding=UTF-8 -cp "$CP" com.rita.pdftool.VideoBackupTest
 

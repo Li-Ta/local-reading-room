@@ -270,6 +270,12 @@ public class MoreView extends LinearLayout {
                                     ? "已开启，阅读漫画时自动播放 GIF 与动图 WebP"
                                     : "已关闭动图自动播放，长按仍可查看动图");
                         }),
+                        switchRow("漫画单击图片放大查看", Prefs.isComicTapZoom(), v -> {
+                            Prefs.setComicTapZoom(v);
+                            ((MainActivity) ctx).toast(v
+                                    ? "已开启，单击漫画图片可放大查看并保存（轻点屏幕正中仍唤出工具栏）"
+                                    : "已关闭单击图片放大查看，长按仍可放大查看");
+                        }),
                         switchRow("阅读时屏幕常亮", Prefs.isKeepOn(), Prefs::setKeepOn));
                 break;
             case LIBRARY:

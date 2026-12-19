@@ -1,0 +1,66 @@
+name: CI 回归检查
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+
+      - name: 配置 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 配置 Python 与 Pillow
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 安装测试依赖
+        run: python -m pip install --upgrade Pillow
+
+      - name: 安装 Android SDK 平台与 Build Tools
+        run: |
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-36" "build-tools;36.0.0" >/dev/null
+
+      - name: 生成 R.java（供桌面测试使用）
+        run: |
+          mkdir -p app/build/gen
+          "$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt2" compile --dir app/res -o app/build/res.zip
+          "$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt2" link \
+            -o app/build/base.apk \
+            -I "$ANDROID_SDK_ROOT/platforms/android-36/android.jar" \
+            --manifest app/AndroidManifest.xml \
+            --java app/build/gen \
+            --min-sdk-version 24 \
+            --target-sdk-version 34 \
+            --auto-add-overlay \
+            app/build/res.zip
+
+      - name: 运行全部桌面测试与契约检查
+        env:
+          ANDROID_SDK: ${{ env.ANDROID_SDK_ROOT }}
+        run: bash tools/run_tests.sh
+
+      - name: Java API 级别守卫与版本口径预检
+        run: |
+          python -B tools/check_api_level.py "$ANDROID_SDK_ROOT" app/src
+          python -B tools/check_release.py --no-apk
+          python -B -m py_compile tools/*.py
+
+      - name: 配置 Rust 工具链并运行 Rust 集成测试
+        uses: dtolnay/rust-toolchain@stable
+      - name: 运行 Rust 5 套集成测试
+        working-directory: rust
+        run: |
+          for t in blit_test pdf_shell_test outline_test destination_test gif_attachment_test; do
+            cargo test --locked --test "$t"
+          done

@@ -182,6 +182,7 @@ public class PdfActivity extends BaseActivity
             pdfView.setRenderQualityChanged();
         }
         pdfView.setComicAnimAutoPlay(Prefs.isComicAnimAutoPlay());
+        pdfView.setComicTapZoom(Prefs.isComicTapZoom());
     }
 
     /** 已应用到视图的档位（用于「只在变了才动手」，1.14.12） */
@@ -279,6 +280,7 @@ public class PdfActivity extends BaseActivity
         pdfView.setRtlPage(Prefs.isRtlPage());
         pdfView.setNightInvert(Prefs.isNightInvert());   // 夜间反色（1.13.4）
         pdfView.setComicAnimAutoPlay(Prefs.isComicAnimAutoPlay());
+        pdfView.setComicTapZoom(Prefs.isComicTapZoom());
         applyBrightness();
 
         if (Prefs.isKeepOn()) {
@@ -436,7 +438,12 @@ public class PdfActivity extends BaseActivity
              */
             @Override
             public void onLongPressPage(int page, float ratio) {
-                if (isComicDocument() && !chromeLock.isLocked()) showReaderGifs(page, false);
+                if (isComicDocument() && !chromeLock.isLocked()) openComicPageViewer(page);
+            }
+
+            @Override
+            public void onComicPageTap(int page) {
+                if (isComicDocument() && !chromeLock.isLocked()) openComicPageViewer(page);
             }
 
             @Override
@@ -1575,6 +1582,23 @@ public class PdfActivity extends BaseActivity
 
     private float[] jumpReturn;
     private android.app.AlertDialog volumeDialog;
+
+    /** 在全屏大图预览器中查看指定漫画页（静态图与动图均支持放大与保存到手机）。 */
+    void openComicPageViewer(int page) {
+        if (!isComicDocument() || isFinishing() || isDestroyed() || chromeLock.isLocked()) return;
+        if (pdfView.isAutoReading()) stopAutoReading();
+        pdfView.requestComicPageBundle(page, bundle -> {
+            if (isFinishing() || isDestroyed() || chromeLock.isLocked()) return;
+            if (bundle == null || bundle.bytes == null || bundle.bytes.length == 0) {
+                toast("当前页原图超过 16 MB 上限或无法读取");
+                return;
+            }
+            pdfView.setAnimationPaused(true);
+            ReaderImageViewer.show(this, bundle.name, () -> bundle.bytes, () -> {
+                if (pdfView != null) pdfView.setAnimationPaused(false);
+            });
+        });
+    }
 
     void showReaderGifs(int page, boolean showEmpty) {
         boolean comic = isComicDocument();

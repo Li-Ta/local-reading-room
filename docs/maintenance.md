@@ -1,5 +1,19 @@
 # 项目维护与产物保留
 
+## 2026-12-19 · 本地阅览室 v1.26.0（191）
+
+本次新增漫画单击图片放大查看与一键保存、大图预览器动图暂停/播放与原图元信息条、视频当前帧无损截图保存到相册、TXT 小说正文净化规则（纯 Java 引擎 + 实时预览管理弹窗），并完成 `ComicAnimScheduler` 抽离、桌面单元测试补充、一键安全清理脚本 `tools/clean_cache.py` 与 GitHub Actions CI 工作流接入。
+
+| 项目 | 结果 |
+| --- | --- |
+| 正式版 | [v1.26.0](https://github.com/RitaLosveth/local-reading-room/releases/tag/v1.26.0)，包名 `com.rita.pdftool`，架构 `arm64-v8a` |
+| 本地包 | `dist/本地阅览室-v1.26.0.apk`，53,838,589 字节，与 `app/build/final.apk` 一致 |
+| 发行附件 | `local-reading-room-v1.26.0.apk` |
+| APK SHA-256 | `7a2ebdb7ccaacb2526c5ecba8dc55b4ff0f5f07614d780808c698283c9ff4a05` |
+| 证书 SHA-256 | `c98759c2bb7a99c8eadbb3d664439c0157bc09c41e9da5fed4eddf69484d78af` |
+
+完整构建通过 6 套桌面回归测试（含新增的 `ComicAnimSchedulerTest` 与 `NovelTextCleanerTest`）、9 项构建安全检查、30 项界面契约检查、10 项图标检查、5 套 Rust 单测共 40 项、minSdk 24 源码（133 个 java）与字节码（347 个 class）双 API 守卫、Android Lint、6 处版本口径检查、16 KiB ELF 对齐与签名核对，并通过 `python -B tools/clean_cache.py` 清理本轮编译中间缓存且验证保留产物 SHA-256 全部一致。
+
 ## 2026-12-19 · 本地阅览室 v1.25.8（190）
 
 本次修复漫画阅读页动图滑到主页面后抽搐的问题（`PdfView` 活跃动图配额扩展为 4 活跃 / 6 缓存且优先淘汰屏幕外页面、移出 `onDraw` 状态设置与同步启停、补充纸底色与全视图 `invalidateDrawable`），并完成正式发版与编译缓存清理。

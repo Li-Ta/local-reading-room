@@ -134,6 +134,9 @@ public class PdfView extends View {
          */
         default void onLongPressPage(int page, float ratio) { }
 
+        /** 漫画模式下单击某页图片（非中心工具栏呼出区），用于放大查看原图与保存。 */
+        default void onComicPageTap(int page) { }
+
         /**
          * 自动阅读的开关状态变了（1.14.0）。
          *
@@ -534,18 +537,14 @@ public class PdfView extends View {
     private final Paint gifBadge = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final android.util.SparseIntArray comicAnimTypes = new android.util.SparseIntArray();
     private final java.util.Set<Integer> pendingComicAnims = new java.util.HashSet<>();
-    private static final int MAX_ACTIVE_ANIMATED = 4;
-    private static final int MAX_ANIMATED_PAGES = 6;
     private volatile boolean comicAnimAutoPlay = true;
+    private volatile boolean comicTapZoom = true;
     private boolean animationPaused = false;
+    private final ComicAnimScheduler animScheduler = new ComicAnimScheduler();
     private final java.util.HashMap<Integer, android.graphics.drawable.Drawable> animatedPages =
             new java.util.HashMap<>();
-    private final android.util.SparseLongArray animatedTouchSeq = new android.util.SparseLongArray();
-    private long animatedFrameSeq = 0L;
     private final java.util.Set<Integer> pendingAnimatedPages = new java.util.HashSet<>();
     private final java.util.Set<Integer> failedAnimatedPages = new java.util.HashSet<>();
-    private final android.util.SparseBooleanArray visibleAnimatedPages = new android.util.SparseBooleanArray();
-    private final android.util.SparseIntArray visibleAnimDist = new android.util.SparseIntArray();
     private boolean syncAnimatedScheduled = false;
     private final Runnable syncAnimatedTask = () -> {
         syncAnimatedScheduled = false;
@@ -906,6 +905,57 @@ public class PdfView extends View {
 
     public boolean isComicAnimAutoPlay() { return comicAnimAutoPlay; }
 
+    public void setComicTapZoom(boolean on) { comicTapZoom = on; }
+
+    public boolean isComicTapZoom() { return comicTapZoom; }
+
+    /** 查找视口坐标 (vx, vy) 命中的页码；未落在页面内容矩形内时返回 -1。 */
+    int pageAtPoint(float vx, float vy) {
+        if (!isPositionReady() || pageCount <= 0) return -1;
+        final int vw = getWidth(), vh = getHeight();
+        if (vw <= 0 || vh <= 0) return -1;
+        if (vertical) {
+            if (pageTops == null || pageHeights == null) return -1;
+            float docY = (scrollY + vy) / Math.max(scale, 0.01f);
+            int p = pageIndexAt(docY);
+            if (p < 0 || p >= pageCount) return -1;
+            float top = pageTops[p] * scale - scrollY;
+            float pw = vw * scale;
+            float ph = pageHeights[p] * scale;
+            float left = (vw - pw) / 2f;
+            return (vx >= left && vx <= left + pw && vy >= top && vy <= top + ph) ? p : -1;
+        }
+        int p = Math.max(0, Math.min(pageCount - 1, current));
+        float availW = vw * 0.96f;
+        float availH = vh * 0.96f;
+        float ratio = Math.max(0.05f, effectiveRatio(p));
+        float fitW = Math.min(availW, availH / ratio);
+        float pw = fitW * scale;
+        float ph = pw * ratio;
+        float off = pageScrollX + panX;
+        float left = (vw - pw) / 2f + off;
+        float top = (vh - ph) / 2f;
+        return (vx >= left && vx <= left + pw && vy >= top && vy <= top + ph) ? p : -1;
+    }
+
+    static final class ComicPageImage {
+        final String name;
+        final byte[] bytes;
+        ComicPageImage(String name, byte[] bytes) {
+            this.name = name;
+            this.bytes = bytes;
+        }
+    }
+
+    /** 在渲染线程一次读取漫画页原文件名与原图字节（供大图预览与保存使用）。 */
+    void requestComicPageBundle(int page, java.util.function.Consumer<ComicPageImage> callback) {
+        requestReaderData(e -> {
+            if (!(e instanceof ComicEngine)) return null;
+            ComicEngine ce = (ComicEngine) e;
+            return new ComicPageImage(ce.pageImageName(page), ce.pageImageBytes(page));
+        }, callback);
+    }
+
     public void setAnimationPaused(boolean paused) {
         if (animationPaused == paused) return;
         animationPaused = paused;
@@ -929,11 +979,9 @@ public class PdfView extends View {
             releaseAnimatedDrawable(d);
         }
         animatedPages.clear();
-        animatedTouchSeq.clear();
+        animScheduler.clear();
         pendingAnimatedPages.clear();
         failedAnimatedPages.clear();
-        visibleAnimatedPages.clear();
-        visibleAnimDist.clear();
     }
 
     private void scheduleSyncAnimatedPlayback() {
@@ -949,7 +997,7 @@ public class PdfView extends View {
             android.graphics.drawable.Drawable d = entry.getValue();
             if (!(d instanceof android.graphics.drawable.Animatable)) continue;
             android.graphics.drawable.Animatable anim = (android.graphics.drawable.Animatable) d;
-            boolean shouldRun = active && visibleAnimatedPages.get(entry.getKey(), false);
+            boolean shouldRun = active && animScheduler.isActive(entry.getKey());
             if (shouldRun) {
                 if (!anim.isRunning()) anim.start();
             } else if (anim.isRunning()) {
@@ -958,49 +1006,16 @@ public class PdfView extends View {
         }
     }
 
-    /**
-     * 每帧绘制后统一裁决本帧活跃动图页：
-     * 1) 仅选离屏幕中心最近的最多 MAX_ACTIVE_ANIMATED 页作为活跃播放集合；
-     * 2) 仅为活跃集合中尚未加载的页发起异步解码（绝不与边缘页互踢）；
-     * 3) 仅当存在运行状态不一致时，异步触发一次 start()/stop()，避免在 onDraw 内重入 invalidateSelf()。
-     */
+    /** 每帧绘制后由 ComicAnimScheduler 统一裁决活跃动图集并异步同步启停状态。 */
     private void reconcileAnimatedAfterDraw() {
-        visibleAnimatedPages.clear();
-        int count = visibleAnimDist.size();
-        if (count > 0) {
-            if (count <= MAX_ACTIVE_ANIMATED) {
-                for (int i = 0; i < count; i++) {
-                    visibleAnimatedPages.put(visibleAnimDist.keyAt(i), true);
-                }
-            } else {
-                // 从少量可见页中挑选距离屏幕中心最近的 MAX_ACTIVE_ANIMATED 页
-                for (int pick = 0; pick < MAX_ACTIVE_ANIMATED; pick++) {
-                    int bestPage = -1;
-                    int bestDist = Integer.MAX_VALUE;
-                    for (int i = 0; i < count; i++) {
-                        int page = visibleAnimDist.keyAt(i);
-                        if (visibleAnimatedPages.get(page, false)) continue;
-                        int dist = visibleAnimDist.valueAt(i);
-                        if (dist < bestDist) {
-                            bestDist = dist;
-                            bestPage = page;
-                        }
-                    }
-                    if (bestPage < 0) break;
-                    visibleAnimatedPages.put(bestPage, true);
-                }
-            }
-        }
+        animScheduler.finishFrame();
 
         boolean canDecode = comicAnimAutoPlay && !animationPaused && !flinging
                 && android.os.Build.VERSION.SDK_INT >= 28
                 && isAttachedToWindow() && getWindowVisibility() == VISIBLE;
         if (canDecode) {
-            for (int i = 0; i < visibleAnimatedPages.size(); i++) {
-                int page = visibleAnimatedPages.keyAt(i);
-                if (!animatedPages.containsKey(page) && !failedAnimatedPages.contains(page)) {
-                    enqueueAnimatedPage(page);
-                }
+            for (Integer page : animScheduler.pagesNeedingDecode(pendingAnimatedPages, failedAnimatedPages)) {
+                enqueueAnimatedPage(page);
             }
         }
 
@@ -1010,43 +1025,12 @@ public class PdfView extends View {
             android.graphics.drawable.Drawable d = entry.getValue();
             if (!(d instanceof android.graphics.drawable.Animatable)) continue;
             boolean running = ((android.graphics.drawable.Animatable) d).isRunning();
-            boolean shouldRun = active && visibleAnimatedPages.get(entry.getKey(), false);
+            boolean shouldRun = active && animScheduler.isActive(entry.getKey());
             if (running != shouldRun) {
                 scheduleSyncAnimatedPlayback();
                 break;
             }
         }
-    }
-
-    /** 腾出一个缓存槽位：优先淘汰不在屏幕活跃集合内的最老条目；绝不踢掉离屏幕中心更近的活跃页。 */
-    private boolean evictAnimatedSlotFor(int incomingPage) {
-        if (animatedPages.size() < MAX_ANIMATED_PAGES) return true;
-        int victim = -1;
-        long oldestSeq = Long.MAX_VALUE;
-        for (Integer page : animatedPages.keySet()) {
-            if (visibleAnimatedPages.get(page, false)) continue;
-            long seq = animatedTouchSeq.get(page, 0L);
-            if (seq < oldestSeq) {
-                oldestSeq = seq;
-                victim = page;
-            }
-        }
-        if (victim < 0) {
-            int incomingDist = visibleAnimDist.get(incomingPage, Integer.MAX_VALUE);
-            int farthestDist = -1;
-            for (Integer page : animatedPages.keySet()) {
-                int dist = visibleAnimDist.get(page, Integer.MAX_VALUE);
-                if (dist > farthestDist) {
-                    farthestDist = dist;
-                    victim = page;
-                }
-            }
-            if (victim < 0 || incomingDist >= farthestDist) return false;
-        }
-        android.graphics.drawable.Drawable removed = animatedPages.remove(victim);
-        animatedTouchSeq.delete(victim);
-        releaseAnimatedDrawable(removed);
-        return true;
     }
 
     private void enqueueAnimatedPage(int index) {
@@ -1078,16 +1062,23 @@ public class PdfView extends View {
                     if (decoded instanceof android.graphics.drawable.Animatable
                             && decoded.getIntrinsicWidth() > 0 && decoded.getIntrinsicHeight() > 0) {
                         android.graphics.drawable.Drawable prev = animatedPages.remove(index);
-                        if (prev != null) releaseAnimatedDrawable(prev);
-                        if (!evictAnimatedSlotFor(index)) {
+                        if (prev != null) {
+                            animScheduler.removeCached(index);
+                            releaseAnimatedDrawable(prev);
+                        }
+                        int evicted = animScheduler.prepareSlotFor(index);
+                        if (evicted == ComicAnimScheduler.EVICT_REJECT) {
                             releaseAnimatedDrawable(decoded);
                             return;
+                        }
+                        if (evicted >= 0) {
+                            releaseAnimatedDrawable(animatedPages.remove(evicted));
                         }
                         decoded.setBounds(0, 0, decoded.getIntrinsicWidth(), decoded.getIntrinsicHeight());
                         decoded.setColorFilter(bmpPaint.getColorFilter());
                         decoded.setCallback(PdfView.this);
                         animatedPages.put(index, decoded);
-                        animatedTouchSeq.put(index, ++animatedFrameSeq);
+                        animScheduler.markCached(index);
                         scheduleSyncAnimatedPlayback();
                         invalidate();
                     } else {
@@ -2614,8 +2605,7 @@ public class PdfView extends View {
         // 代价是每帧一次二分（O(log n)），相比一帧的绘制开销可以忽略。
         if (vertical) updateCurrentByScroll();
 
-        visibleAnimDist.clear();
-        animatedFrameSeq++;
+        animScheduler.beginFrame();
         if (vertical) drawVertical(canvas);
         else drawHorizontal(canvas);
         reconcileAnimatedAfterDraw();
@@ -2910,7 +2900,7 @@ public class PdfView extends View {
                 && android.os.Build.VERSION.SDK_INT >= 28) {
             int centerDist = Math.round(Math.abs((top + h * 0.5f) - getHeight() * 0.5f)
                     + Math.abs((left + w * 0.5f) - getWidth() * 0.5f));
-            visibleAnimDist.put(index, centerDist);
+            animScheduler.noteVisible(index, centerDist);
             android.graphics.drawable.Drawable animDrawable = animatedPages.get(index);
             if (animDrawable instanceof android.graphics.drawable.Animatable
                     && animDrawable.getIntrinsicWidth() > 0 && animDrawable.getIntrinsicHeight() > 0) {
@@ -2925,7 +2915,6 @@ public class PdfView extends View {
                 canvas.scale(s, s);
                 animDrawable.draw(canvas);
                 canvas.restoreToCount(save);
-                animatedTouchSeq.put(index, animatedFrameSeq);
                 drewAnimated = true;
             }
         }

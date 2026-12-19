@@ -2,7 +2,7 @@
 
 > 面向「要改这个项目的人」（包括三个月后的自己）。
 > 项目历史与逐版变更见 [`../CHANGELOG.md`](../CHANGELOG.md)。
-> 本文以 v1.25.8（190）源码为基准。历史条目保留当时的实现，当前验证结果见[维护记录](maintenance.md)。
+> 本文以 v1.26.0（191）源码为基准。历史条目保留当时的实现，当前验证结果见[维护记录](maintenance.md)。
 
 ---
 
@@ -27,6 +27,13 @@ app/src/com/rita/pdftool/          Java 扁平包
 两条路并存不是冗余，而是「自研内核还不支持全部畸形 PDF」的现实兜底。
 
 `ComicEngine` 也挂在同一个抽象层下，漫画可复用 PDF 的阅读器和封面渲染链路。`ThumbLoader` 另有 EPUB 封面分支：直接读取书内封面，不经过 `PdfEngine`。
+
+### v1.26.0 · 漫画单击放大保存、视频截屏、TXT 净化与工程自动化
+
+- **大图预览与漫画单击放大**：`ReaderImageViewer` 新增动图「暂停 / 播放」按钮、底部原图元信息胶囊（格式、分辨率、体积与当前缩放倍率）及单击显隐控制栏；`PdfView.pageAtPoint` 与 `PdfGestures` 在保留屏幕中心 30%–70% × 25%–75% 呼出工具栏的前提下，支持漫画模式下单击图片非中心区或长按任意页直接打开 `ReaderImageViewer` 放大查看并保存（由 `Prefs.isComicTapZoom()` 控制，默认开启）。
+- **视频当前帧高清截图**：`VideoActivity.captureCurrentFrame` 使用 `PixelCopy` 按最高 2560 px 边长抓取当前 `SurfaceView` 画面，后台无损编码为 PNG 后经 `ImageExport.saveToGallery` 保存至 `Pictures/本地阅览室`。
+- **TXT 正文净化规则**：新增零 Android 依赖的 `NovelTextCleaner`（支持合并多余空行、去行首尾空白、最多 50 条自定义文本/正则规则、内置去广告/去网址模板与纯文本转义序列化，随 `Prefs.PREF_KEYS` 参与换机备份），`TxtNovelSource` 按章懒净化并缓存，`NovelCleanerDialog` 提供可视化规则管理与当前章首段实时预览。
+- **状态机抽离与工程自动化**：从 `PdfView` 抽离纯 Java 状态机 `ComicAnimScheduler` 并在 `tools/next_volume_test/ComicAnimSchedulerTest.java` 中锁死防互踢边界；`tools/novel_test/NovelTextCleanerTest.java` 覆盖 TXT 净化引擎；新增一键安全清理脚本 `tools/clean_cache.py` 与 GitHub Actions CI 工作流 `.github/workflows/ci.yml`。
 
 ### v1.25.6 – v1.25.8 · WebP 动图适配、漫画内联动图与新仓库更新通道
 

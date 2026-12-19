@@ -103,6 +103,13 @@ final class ReaderImageViewer {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setBackground(AppDialogs.frost(activity, true, 22));
+        Button togglePlay = new Button(activity);
+        togglePlay.setText("暂停");
+        togglePlay.setVisibility(View.GONE);
+        LinearLayout.LayoutParams playLp = new LinearLayout.LayoutParams(-2, -2);
+        playLp.rightMargin = Ui.dp(activity, 8);
+        bar.addView(togglePlay, playLp);
+
         Button save = new Button(activity);
         save.setText("保存到手机");
         save.setEnabled(false);
@@ -113,7 +120,7 @@ final class ReaderImageViewer {
 
         Button close = new Button(activity);
         close.setText("关闭大图");
-        for (Button key : new Button[]{save, close}) {
+        for (Button key : new Button[]{togglePlay, save, close}) {
             key.setTextColor(Palette.preset(activity).text(true));
             key.setBackground(Ui.touch(activity, Color.TRANSPARENT, 0x30ffffff, 22));
             key.setPadding(pad, 0, pad, 0);
@@ -126,6 +133,34 @@ final class ReaderImageViewer {
         button.rightMargin = Ui.dp(activity, 8);
         frame.addView(bar, button);
         close.setOnClickListener(v -> dialog.dismiss());
+
+        TextView metaPill = Ui.text(activity, "", 12, Color.WHITE);
+        metaPill.setBackground(AppDialogs.frost(activity, true, 16));
+        metaPill.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 6), Ui.dp(activity, 12), Ui.dp(activity, 6));
+        metaPill.setVisibility(View.GONE);
+        FrameLayout.LayoutParams metaLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        metaLp.bottomMargin = Ui.dp(activity, 16);
+        frame.addView(metaPill, metaLp);
+
+        final boolean[] chromeVisible = {true};
+        final String[] baseMeta = {""};
+        image.setOnSingleTap(() -> {
+            chromeVisible[0] = !chromeVisible[0];
+            int vis = chromeVisible[0] ? View.VISIBLE : View.GONE;
+            bar.setVisibility(vis);
+            metaPill.setVisibility(chromeVisible[0] && !baseMeta[0].isEmpty() ? View.VISIBLE : View.GONE);
+        });
+        image.setOnZoomChanged(z -> {
+            if (baseMeta[0].isEmpty()) return;
+            String text = z > 1.02f
+                    ? baseMeta[0] + " · " + String.format(java.util.Locale.US, "%.1f×", z)
+                    : baseMeta[0];
+            metaPill.setText(text);
+        });
+        togglePlay.setOnClickListener(v -> {
+            boolean paused = image.togglePaused();
+            togglePlay.setText(paused ? "播放" : "暂停");
+        });
 
         final byte[][] loadedBytes = {null};
         final boolean[] saving = {false};
@@ -169,13 +204,23 @@ final class ReaderImageViewer {
             } catch (RuntimeException | OutOfMemoryError ignored) { }
             final byte[] finalRaw = raw;
             final Drawable result = decoded;
+            final String metaText = buildMetaText(finalRaw, result);
             activity.runOnUiThread(() -> {
                 if (!dialog.isShowing() || activity.isDestroyed()) return;
-                if (result == null) status.setText("这张插图无法显示");
+                if (result == null) status.setText("这张图片无法显示");
                 else {
                     loadedBytes[0] = finalRaw;
                     status.setVisibility(View.GONE);
                     image.setImage(result);
+                    if (result instanceof Animatable) {
+                        togglePlay.setText("暂停");
+                        togglePlay.setVisibility(View.VISIBLE);
+                    }
+                    if (metaText != null && !metaText.isEmpty()) {
+                        baseMeta[0] = metaText;
+                        metaPill.setText(metaText);
+                        if (chromeVisible[0]) metaPill.setVisibility(View.VISIBLE);
+                    }
                     if (finalRaw != null && finalRaw.length > 0) {
                         save.setVisibility(View.VISIBLE);
                         save.setEnabled(true);
@@ -207,11 +252,35 @@ final class ReaderImageViewer {
         }
     }
 
+    private static String buildMetaText(byte[] raw, Drawable decoded) {
+        if (raw == null || raw.length == 0 || decoded == null) return "";
+        byte anim = ImageHeaderProbe.detectAnimated(raw);
+        String fmt;
+        if (anim == ImageHeaderProbe.ANIM_WEBP) fmt = "WEBP 动图";
+        else if (anim == ImageHeaderProbe.ANIM_GIF) fmt = "GIF 动图";
+        else {
+            String ext = ImageExport.detectFormat(raw).ext;
+            if (".png".equals(ext)) fmt = "PNG";
+            else if (".webp".equals(ext)) fmt = "WEBP";
+            else if (".bmp".equals(ext)) fmt = "BMP";
+            else if (".gif".equals(ext)) fmt = "GIF";
+            else fmt = "JPEG";
+        }
+        ImageHeaderProbe.Info info = ImageHeaderProbe.probe(new java.io.ByteArrayInputStream(raw));
+        int w = info != null ? info.width : decoded.getIntrinsicWidth();
+        int h = info != null ? info.height : decoded.getIntrinsicHeight();
+        String sizeStr = raw.length >= 1024 * 1024
+                ? String.format(java.util.Locale.US, "%.2f MB", raw.length / (1024.0 * 1024.0))
+                : String.format(java.util.Locale.US, "%.0f KB", Math.max(1.0, raw.length / 1024.0));
+        if (w > 0 && h > 0) return fmt + " · " + w + "×" + h + " · " + sizeStr;
+        return fmt + " · " + sizeStr;
+    }
+
     private static Drawable decode(Context context, byte[] bytes) {
         if (bytes == null || bytes.length > MAX_BYTES) return null;
         Drawable animated = decodeAnimatedDrawable(bytes, 1600);
         if (animated != null) return animated;
-        Bitmap bitmap = ThumbLoader.decodeEpubImage(bytes, 3200);
+        Bitmap bitmap = ThumbLoader.decodeEpubImage(bytes, 4096);
         return bitmap == null ? null : new BitmapDrawable(context.getResources(), bitmap);
     }
 
@@ -220,9 +289,12 @@ final class ReaderImageViewer {
         private final ScaleGestureDetector pinch;
         private final GestureDetector gestures;
         private float zoom = 1f, x, y;
+        private boolean userPaused = false;
+        private Runnable onSingleTap;
+        private java.util.function.Consumer<Float> onZoomChanged;
         ZoomImage(Context context) {
             super(context);
-            setContentDescription("图片预览，双指缩放，双击放大或还原");
+            setContentDescription("图片预览，轻点隐藏或显示按钮，双指缩放，双击放大或还原");
             // https://developer.android.com/reference/android/view/ScaleGestureDetector
             pinch = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 @Override public boolean onScale(ScaleGestureDetector detector) {
@@ -232,6 +304,10 @@ final class ReaderImageViewer {
             });
             gestures = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
                 @Override public boolean onDown(MotionEvent e) { return true; }
+                @Override public boolean onSingleTapConfirmed(MotionEvent e) {
+                    if (onSingleTap != null) onSingleTap.run();
+                    return true;
+                }
                 @Override public boolean onDoubleTap(MotionEvent e) {
                     scale(zoom > 1f ? 1f : 2.5f, e.getX(), e.getY()); return true;
                 }
@@ -241,12 +317,21 @@ final class ReaderImageViewer {
                 }
             });
         }
+        void setOnSingleTap(Runnable r) { onSingleTap = r; }
+        void setOnZoomChanged(java.util.function.Consumer<Float> c) { onZoomChanged = c; }
+        boolean togglePaused() {
+            if (!(image instanceof Animatable)) return false;
+            userPaused = !userPaused;
+            updateAnimation();
+            return userPaused;
+        }
         private void scale(float next, float fx, float fy) {
             next = Math.max(1f, Math.min(6f, next));
             float ratio = next / zoom;
             x = fx - getWidth() / 2f - (fx - getWidth() / 2f - x) * ratio;
             y = fy - getHeight() / 2f - (fy - getHeight() / 2f - y) * ratio;
             zoom = next; clamp(); invalidate();
+            if (onZoomChanged != null) onZoomChanged.accept(zoom);
         }
         void setImage(Drawable next) {
             if (image != null) {
@@ -255,16 +340,19 @@ final class ReaderImageViewer {
                 image.setCallback(null);
             }
             image = next;
+            userPaused = false;
+            zoom = 1f; x = 0f; y = 0f;
             if (next != null) {
                 next.setCallback(this);
                 next.setBounds(0, 0, next.getIntrinsicWidth(), next.getIntrinsicHeight());
                 updateAnimation();
             }
+            if (onZoomChanged != null) onZoomChanged.accept(zoom);
             invalidate();
         }
         private void updateAnimation() {
             if (!(image instanceof Animatable)) return;
-            if (isAttachedToWindow() && getWindowVisibility() == VISIBLE) ((Animatable) image).start();
+            if (!userPaused && isAttachedToWindow() && getWindowVisibility() == VISIBLE) ((Animatable) image).start();
             else ((Animatable) image).stop();
         }
         @Override protected void onWindowVisibilityChanged(int visibility) {

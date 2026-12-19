@@ -235,10 +235,11 @@ final class ReaderDialogs {
     static void showLocation(PdfActivity a) {
         if (a.isComicDocument()) {
             AppDialogs.builder(a).setTitle("漫画定位")
-                    .setItems(new String[]{"页面总览", "跳页", "上一卷", "下一卷", "查看动图原图"}, (d, which) -> {
+                    .setItems(new String[]{"页面总览", "跳页", "上一卷", "下一卷", "放大查看当前页（可保存）", "查看动图原图"}, (d, which) -> {
                         if (which == 0) showPageBrowser(a);
                         else if (which == 1) showJump(a);
-                        else if (which == 4) a.showReaderGifs(a.pdfView.getCurrentPage(), true);
+                        else if (which == 4) a.openComicPageViewer(a.pdfView.getCurrentPage());
+                        else if (which == 5) a.showReaderGifs(a.pdfView.getCurrentPage(), true);
                         else a.confirmSiblingVolume(which == 3);
                     }).setNegativeButton("取消", null).show();
         } else {
@@ -261,7 +262,8 @@ final class ReaderDialogs {
                         a.pdfView.isZoomed() ? "复位到 1 倍" : "缩放复位（当前 1 倍）",
                         Prefs.isAutoCrop() ? "关闭自动裁白边" : "开启自动裁白边",
                         Prefs.isNightInvert() ? "关闭夜间反色" : "开启夜间反色",
-                        Prefs.isComicAnimAutoPlay() ? "关闭动图自动播放" : "开启动图自动播放"
+                        Prefs.isComicAnimAutoPlay() ? "关闭动图自动播放" : "开启动图自动播放",
+                        Prefs.isComicTapZoom() ? "关闭单击图片放大查看" : "开启单击图片放大查看"
                 }
                 : new String[]{
                         a.pdfView.isZoomed() ? "复位到 1 倍" : "缩放复位（当前 1 倍）",
@@ -288,6 +290,11 @@ final class ReaderDialogs {
                         Prefs.setComicAnimAutoPlay(autoPlay);
                         a.pdfView.setComicAnimAutoPlay(autoPlay);
                         a.toast(autoPlay ? "已开启动图自动播放（支持 GIF / 动图 WebP）" : "已关闭动图自动播放，长按仍可查看动图");
+                    } else if (which == 4 && comic) {
+                        boolean tapZoom = !Prefs.isComicTapZoom();
+                        Prefs.setComicTapZoom(tapZoom);
+                        a.pdfView.setComicTapZoom(tapZoom);
+                        a.toast(tapZoom ? "已开启单击图片放大查看（轻点屏幕正中仍唤出工具栏）" : "已关闭单击图片放大查看，长按仍可放大查看");
                     }
                 }).setNegativeButton("取消", null).show();
     }

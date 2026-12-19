@@ -78,6 +78,7 @@ javac -encoding UTF-8 -nowarn -cp "$PLATFORM$SEP$JARS_G" -d "$OUT" \
       "$PROJ/app/src/com/rita/pdftool/NovelCharacters.java" \
       "$PROJ/app/src/com/rita/pdftool/EpubEntities.java" \
       "$PROJ/app/src/com/rita/pdftool/NovelSource.java" \
+      "$PROJ/app/src/com/rita/pdftool/NovelTextCleaner.java" \
       "$PROJ/app/src/com/rita/pdftool/TxtNovelSource.java" \
       "$PROJ/app/src/com/rita/pdftool/EpubNovelSource.java" \
       "$PROJ/app/src/com/rita/pdftool/Util.java" \

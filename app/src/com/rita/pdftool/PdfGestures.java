@@ -107,6 +107,12 @@ final class PdfGestures {
                 if (inX && inY) {
                     v.performClick();
                     v.listener.onCenterTap();
+                } else if (v.isComicEngine() && v.isComicTapZoom()) {
+                    int hit = v.pageAtPoint(x, y);
+                    if (hit >= 0) {
+                        v.performClick();
+                        v.listener.onComicPageTap(hit);
+                    }
                 }
             }
             return true;
@@ -165,9 +171,11 @@ final class PdfGestures {
         @Override public void onLongPress(MotionEvent e) {
             if (v.moved || v.scaleDetector.isInProgress()) return;
             if (v.listener == null || !v.isPositionReady()) return;
+            int hit = v.pageAtPoint(e.getX(), e.getY());
             float[] pos = v.getPosition();
+            int targetPage = hit >= 0 ? hit : (int) pos[0];
             v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
-            v.listener.onLongPressPage((int) pos[0], pos[1]);
+            v.listener.onLongPressPage(targetPage, pos[1]);
         }
         @Override public boolean onScroll(MotionEvent e1, MotionEvent e2, float dx, float dy) {
             if (v.scaleDetector.isInProgress()) return false;

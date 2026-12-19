@@ -192,6 +192,14 @@ public class Prefs {
     public static boolean isComicAnimAutoPlay() { return sp.getBoolean("comic_anim_autoplay", true); }
     public static void setComicAnimAutoPlay(boolean v) { sp.edit().putBoolean("comic_anim_autoplay", v).apply(); }
 
+    /** 漫画阅读页单击图片（非中心工具栏呼出区）直接弹出大图查看并可保存（默认开启）。 */
+    public static boolean isComicTapZoom() { return sp.getBoolean("comic_tap_zoom", true); }
+    public static void setComicTapZoom(boolean v) { sp.edit().putBoolean("comic_tap_zoom", v).apply(); }
+
+    /** TXT 小说正文净化规则（纯文本序列化配置，默认空即不启用）。 */
+    public static String getNovelTxtCleaner() { return sp.getString("novel_txt_cleaner", ""); }
+    public static void setNovelTxtCleaner(String v) { sp.edit().putString("novel_txt_cleaner", v == null ? "" : v).apply(); }
+
     /**
      * 把同目录下的同系列文件折叠成一条（1.9.2）。
      *
@@ -1420,6 +1428,8 @@ public class Prefs {
             "auto_crop",            // 自动裁白边
             "night_invert",         // 夜间反色
             "comic_anim_autoplay",  // 漫画动图自动播放
+            "comic_tap_zoom",       // 漫画单击图片放大查看
+            "novel_txt_cleaner",    // TXT 小说正文净化规则
             "fold_series",          // 按系列合并同名文件
             "brightness",           // 阅读亮度
             "auto_hide_sec",        // 工具栏自动收起

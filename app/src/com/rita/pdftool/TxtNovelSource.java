@@ -57,6 +57,8 @@ final class TxtNovelSource extends NovelSource {
     private final String[] titles;
     private final String[] texts;
     private final String book;
+    private volatile NovelTextCleaner.Compiled cleaner;
+    private String[] cleanedCache;
 
     enum Encoding {
         AUTO("自动识别", null), UTF8("UTF-8", "UTF-8"), GB("GB18030", "GB18030"),
@@ -184,12 +186,29 @@ final class TxtNovelSource extends NovelSource {
         return normalizeNewlines(text).replace('\u00A0', ' ');
     }
 
+    synchronized void setCleaner(NovelTextCleaner.Compiled next) {
+        this.cleaner = (next != null && next.isActive()) ? next : null;
+        this.cleanedCache = null;
+    }
+
+    /** 未经净化的原始章节正文（供净化规则编辑实时预览使用）。 */
+    String rawText(int i) {
+        return (i >= 0 && i < texts.length) ? texts[i] : "";
+    }
+
     @Override public String title(int i) {
         return (i >= 0 && i < titles.length) ? titles[i] : "";
     }
 
-    @Override public String text(int i) {
-        return (i >= 0 && i < texts.length) ? texts[i] : "";
+    @Override public synchronized String text(int i) {
+        if (i < 0 || i >= texts.length) return "";
+        NovelTextCleaner.Compiled active = this.cleaner;
+        if (active == null || !active.isActive()) return texts[i];
+        if (cleanedCache == null) cleanedCache = new String[texts.length];
+        if (cleanedCache[i] == null) {
+            cleanedCache[i] = active.clean(texts[i]);
+        }
+        return cleanedCache[i];
     }
 
     @Override public int chapterCount() { return texts.length; }
