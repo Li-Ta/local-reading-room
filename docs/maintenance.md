@@ -6,7 +6,7 @@
 
 | 项目 | 结果 |
 | --- | --- |
-| 正式版 | [v1.25.5](https://github.com/Li-Ta/local-reading-room/releases/tag/v1.25.5)，包名 `com.rita.pdftool`，架构 `arm64-v8a` |
+| 正式版 | [v1.25.7](https://github.com/RitaLosveth/local-reading-room/releases/tag/v1.25.7)，包名 `com.rita.pdftool`，架构 `arm64-v8a` |
 | 本地包 | `dist/本地阅览室-v1.25.5.apk`，53,838,589 字节，与 `app/build/final.apk` 一致 |
 | 发行附件 | `local-reading-room-v1.25.5.apk` |
 | APK SHA-256 | `94cf93ee670e00ac981b9038cbadbd7778e4ba62f7104f323d60b5436f9db559` |

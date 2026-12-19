@@ -3,6 +3,16 @@
 > 逐版变更，**新到旧**。架构与线程模型的说明在 [`docs/architecture.md`](docs/architecture.md)。
 > README 只留定位、构建、实测数据与踩坑记录。
 
+## 1.25.7（189，2026-12-19）· 更新仓库地址与应用内更新通道
+
+- **同步新 GitHub 仓库地址**：将应用内更新检查与下载通道（`GitHubUpdate`）以及文档链接统一迁移至 `RitaLosveth/local-reading-room`，修复仓库改名后应用内检查更新受 301 重定向和地址校验拦截的问题。
+- 完整保留 v1.25.6 的 WebP 动图与漫画内联动图播放适配。
+
+### 安装包校验
+
+- [下载 local-reading-room-v1.25.7.apk](https://github.com/RitaLosveth/local-reading-room/releases/download/v1.25.7/local-reading-room-v1.25.7.apk)（53,838,589 字节）
+- SHA-256 为 `56db7780532a0c4c43090a6b7025f867b7d51a61a6506bf5e4f23c9a080ffbca`。
+
 ## 1.25.6（188，2026-12-19）· 适配 WebP 动图与漫画内联动图播放
 
 - **全面支持动图 WebP（Animated WebP）**：通过纯 Java 解析 WebP `VP8X` 动画标志位与 `ANIM`/`ANMF` 块精确识别动图 WebP，排除普通静态 WebP 不误判；即使文件扩展名有误也能按内容魔数识别。
@@ -15,7 +25,7 @@
 
 ### 安装包校验
 
-- [下载 local-reading-room-v1.25.6.apk](https://github.com/Li-Ta/local-reading-room/releases/download/v1.25.6/local-reading-room-v1.25.6.apk)（53,838,589 字节）
+- [下载 local-reading-room-v1.25.6.apk](https://github.com/RitaLosveth/local-reading-room/releases/download/v1.25.6/local-reading-room-v1.25.6.apk)（53,838,589 字节）
 - SHA-256 为 `9fa731385e08ec21f33b1fc26c51d1c6f6213f6e8f06c3147ce2f2fa6a3e71d5`。
 
 ## 1.25.5（187，2026-12-18）· 智能书库、文件清理与磨砂弹窗

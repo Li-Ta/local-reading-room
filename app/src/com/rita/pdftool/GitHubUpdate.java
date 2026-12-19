@@ -28,7 +28,7 @@ import java.util.regex.Pattern;
 
 /** Reads the public release and stages only a verified upgrade for the installed app. */
 final class GitHubUpdate {
-    private static final String REPO = "Li-Ta/local-reading-room";
+    private static final String REPO = "RitaLosveth/local-reading-room";
     private static final String LATEST = "https://api.github.com/repos/" + REPO + "/releases/latest";
     private static final String RELEASES = "https://github.com/" + REPO + "/releases/download/";
     private static final String VERSION_PART = "(0|[1-9][0-9]{0,8})";

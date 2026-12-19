@@ -4,9 +4,9 @@
 
 ## 下载与安装
 
-源码版本 **1.25.6**（188），支持 Android 7.0 及以上的 ARM64 设备（`arm64-v8a`）。
+源码版本 **1.25.7**（189），支持 Android 7.0 及以上的 ARM64 设备（`arm64-v8a`）。
 
-**[下载 v1.25.6 签名 APK](https://github.com/Li-Ta/local-reading-room/releases/download/v1.25.6/local-reading-room-v1.25.6.apk)** · [最新正式版与校验值](https://github.com/Li-Ta/local-reading-room/releases/latest) · [更新日志](CHANGELOG.md)
+**[下载 v1.25.7 签名 APK](https://github.com/RitaLosveth/local-reading-room/releases/download/v1.25.7/local-reading-room-v1.25.7.apk)** · [最新正式版与校验值](https://github.com/RitaLosveth/local-reading-room/releases/latest) · [更新日志](CHANGELOG.md)
 
 下载后在手机上打开 APK，按系统提示授权安装。已安装同签名版本的用户可以覆盖安装，继续使用原有的进度和收藏。
 
@@ -87,4 +87,4 @@ ANDROID_SDK=/c/Android/Sdk bash build.sh app
 - [逐版更新日志](CHANGELOG.md)与[维护记录](docs/maintenance.md)
 - [架构与构建说明](docs/architecture.md) · [界面主题](docs/ui-presets.md) · [UnRAR 许可](third_party/unrar/license.txt)
 
-遇到问题可以在 [GitHub Issues](https://github.com/Li-Ta/local-reading-room/issues) 提交反馈，附上应用版本、Android 版本和复现步骤。
+遇到问题可以在 [GitHub Issues](https://github.com/RitaLosveth/local-reading-room/issues) 提交反馈，附上应用版本、Android 版本和复现步骤。
