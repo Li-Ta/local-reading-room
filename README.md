@@ -4,9 +4,9 @@
 
 ## 下载与安装
 
-源码版本 **1.25.5**（187），支持 Android 7.0 及以上的 ARM64 设备（`arm64-v8a`）。
+源码版本 **1.25.6**（188），支持 Android 7.0 及以上的 ARM64 设备（`arm64-v8a`）。
 
-**[下载 v1.25.5 签名 APK](https://github.com/Li-Ta/local-reading-room/releases/download/v1.25.5/local-reading-room-v1.25.5.apk)** · [最新正式版与校验值](https://github.com/Li-Ta/local-reading-room/releases/latest) · [更新日志](CHANGELOG.md)
+**[下载 v1.25.6 签名 APK](https://github.com/Li-Ta/local-reading-room/releases/download/v1.25.6/local-reading-room-v1.25.6.apk)** · [最新正式版与校验值](https://github.com/Li-Ta/local-reading-room/releases/latest) · [更新日志](CHANGELOG.md)
 
 下载后在手机上打开 APK，按系统提示授权安装。已安装同签名版本的用户可以覆盖安装，继续使用原有的进度和收藏。
 
@@ -17,7 +17,7 @@
 | 类型 | 文件与目录 | 可以做什么 |
 | --- | --- | --- |
 | PDF | `.pdf` | 页面总览、大纲、跳页和续读。Android 15 及以上支持搜索有文字层的 PDF。 |
-| 漫画 | CBZ、ZIP、CB7、7Z、CBR、RAR，或含至少五张直属图片的文件夹 | 按卷阅读、切换翻页方式、查看 GIF 和保存当前页。 |
+| 漫画 | CBZ、ZIP、CB7、7Z、CBR、RAR，或含至少五张直属图片的文件夹 | 按卷阅读、切换翻页方式、直接播放与查看 GIF / 动图 WebP 和保存当前页。 |
 | 小说 | TXT、EPUB | 查找章节和正文、连续滚动或左右翻页、调整字体和纸色、预览 TXT 编码、保存 EPUB 插图。 |
 | 视频 | MP4、MKV、WebM、MOV、AVI、FLV、WMV、TS 等本地文件 | 续播、选集、同目录连播、切换音轨和内嵌字幕、调节倍速与画面比例。 |
 

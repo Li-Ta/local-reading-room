@@ -88,18 +88,29 @@ final class ComicEngine extends PdfEngine {
         }
     }
 
+    /** 该页动图类型（0=静态 1=GIF 2=动图 WebP）；未探测的懒加载页会先补探。 */
+    byte animatedPageType(int page) {
+        if (closed || page < 0 || page >= idx.pageCount) return ImageHeaderProbe.ANIM_NONE;
+        idx.ensureProbed(src, page);
+        return idx.animType(page);
+    }
+
+    /** 是否适合在漫画阅读页内联直接播放（动图且未被切成长图切片）。 */
+    boolean canInlineAnimate(int page) {
+        return animatedPageType(page) != ImageHeaderProbe.ANIM_NONE && !idx.isSliced(page);
+    }
+
     String gifPageName(int page) {
-        if (closed || page < 0 || page >= idx.pageCount) return null;
-        String name = src.name(idx.imageOf(page));
-        return name.toLowerCase(java.util.Locale.ROOT).endsWith(".gif") ? name : null;
+        if (animatedPageType(page) == ImageHeaderProbe.ANIM_NONE) return null;
+        return src.name(idx.imageOf(page));
     }
 
     byte[] gifPage(int page) {
-        if (gifPageName(page) == null) return null;
+        if (animatedPageType(page) == ImageHeaderProbe.ANIM_NONE) return null;
         int image = idx.imageOf(page);
         try (java.io.InputStream stream = src.open(image)) {
             byte[] bytes = ReaderImageViewer.readLimited(stream, src.length(image));
-            return ReaderImageViewer.isGif(bytes) ? bytes : null;
+            return ImageHeaderProbe.isAnimated(bytes) ? bytes : null;
         } catch (IOException ignored) { return null; }
     }
 

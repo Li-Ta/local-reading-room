@@ -25,26 +25,47 @@ final class ReaderImageViewer {
         return t;
     });
     private static float cachedBadgeDensity = -1f;
-    private static float cachedBadgeWidth;
+    private static float cachedGifBadgeWidth;
+    private static float cachedWebpBadgeWidth;
 
     static void drawBadge(Canvas canvas, Paint paint, float x, float y, float density) {
+        drawBadge(canvas, paint, x, y, density, "GIF");
+    }
+
+    static void drawBadge(Canvas canvas, Paint paint, float x, float y, float density, String label) {
+        if (label == null || label.isEmpty()) return;
         paint.setTypeface(Typeface.DEFAULT_BOLD);
         paint.setTextSize(11f * density);
         float pad = 5f * density;
         if (density != cachedBadgeDensity) {
             cachedBadgeDensity = density;
-            cachedBadgeWidth = paint.measureText("GIF") + 2f * pad;
+            cachedGifBadgeWidth = paint.measureText("GIF") + 2f * pad;
+            cachedWebpBadgeWidth = paint.measureText("WEBP") + 2f * pad;
         }
-        float width = cachedBadgeWidth;
+        float width;
+        if ("GIF".equals(label)) width = cachedGifBadgeWidth;
+        else if ("WEBP".equals(label)) width = cachedWebpBadgeWidth;
+        else width = paint.measureText(label) + 2f * pad;
         paint.setColor(0xCC211B16);
         canvas.drawRoundRect(x, y, x + width, y + 19f * density, pad, pad, paint);
         paint.setColor(Color.WHITE);
-        canvas.drawText("GIF", x + pad, y + 13.5f * density, paint);
+        canvas.drawText(label, x + pad, y + 13.5f * density, paint);
     }
 
     static boolean isGif(byte[] data) {
-        return data != null && data.length >= 10 && data[0] == 'G' && data[1] == 'I' && data[2] == 'F'
-                && data[3] == '8' && (data[4] == '7' || data[4] == '9') && data[5] == 'a';
+        return ImageHeaderProbe.isGif(data);
+    }
+
+    static boolean isAnimatedWebp(byte[] data) {
+        return ImageHeaderProbe.isAnimatedWebp(data);
+    }
+
+    static boolean isAnimated(byte[] data) {
+        return ImageHeaderProbe.isAnimated(data);
+    }
+
+    static void decodeAsync(Runnable task) {
+        if (task != null) DECODE.execute(task);
     }
 
     static byte[] readLimited(InputStream input, long length) throws IOException {
@@ -58,11 +79,15 @@ final class ReaderImageViewer {
         return out.toByteArray();
     }
 
-    static void show(Activity activity, byte[] bytes) { show(activity, null, () -> bytes); }
+    static void show(Activity activity, byte[] bytes) { show(activity, null, () -> bytes, null); }
 
-    static void show(Activity activity, Supplier<byte[]> bytes) { show(activity, null, bytes); }
+    static void show(Activity activity, Supplier<byte[]> bytes) { show(activity, null, bytes, null); }
 
     static void show(Activity activity, String suggestedName, Supplier<byte[]> bytes) {
+        show(activity, suggestedName, bytes, null);
+    }
+
+    static void show(Activity activity, String suggestedName, Supplier<byte[]> bytes, Runnable onDismiss) {
         Dialog dialog = new Dialog(activity, R.style.AppViewer_Image);
         FrameLayout frame = new FrameLayout(activity);
         ZoomImage image = new ZoomImage(activity);
@@ -130,7 +155,10 @@ final class ReaderImageViewer {
         AppDialogs.styleViewer(dialog.getWindow(), activity, true);
         dialog.show();
         dialog.getWindow().setLayout(-1, -1);
-        dialog.setOnDismissListener(d -> image.setImage(null));
+        dialog.setOnDismissListener(d -> {
+            image.setImage(null);
+            if (onDismiss != null) onDismiss.run();
+        });
         DECODE.execute(() -> {
             if (activity.isDestroyed()) return;
             byte[] raw = null;
@@ -157,22 +185,32 @@ final class ReaderImageViewer {
         });
     }
 
+    /** 解码 GIF / 动图 WebP 为系统可播放 Drawable（Android 9+）；不支持或失败返回 null。 */
+    static Drawable decodeAnimatedDrawable(byte[] bytes, int maxEdge) {
+        if (bytes == null || bytes.length > MAX_BYTES || !isAnimated(bytes) || Build.VERSION.SDK_INT < 28) {
+            return null;
+        }
+        final int cap = Math.max(256, maxEdge);
+        try {
+            // api-guard: 28 — https://developer.android.com/reference/android/graphics/ImageDecoder
+            return android.graphics.ImageDecoder.decodeDrawable(
+                    android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes)),
+                    (decoder, info, source) -> {
+                        int width = info.getSize().getWidth(), height = info.getSize().getHeight();
+                        if (Math.max(width, height) > cap) {
+                            double scale = (double) cap / Math.max(width, height);
+                            decoder.setTargetSize(Math.max(1, (int) (width * scale)), Math.max(1, (int) (height * scale)));
+                        }
+                    });
+        } catch (IOException | RuntimeException | OutOfMemoryError ignored) {
+            return null;
+        }
+    }
+
     private static Drawable decode(Context context, byte[] bytes) {
         if (bytes == null || bytes.length > MAX_BYTES) return null;
-        if (isGif(bytes) && Build.VERSION.SDK_INT >= 28) {
-            try {
-                // api-guard: 28 — https://developer.android.com/reference/android/graphics/ImageDecoder
-                return android.graphics.ImageDecoder.decodeDrawable(
-                        android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes)),
-                        (decoder, info, source) -> {
-                            int width = info.getSize().getWidth(), height = info.getSize().getHeight();
-                            if (Math.max(width, height) > 1600) {
-                                double scale = 1600.0 / Math.max(width, height);
-                                decoder.setTargetSize(Math.max(1, (int) (width * scale)), Math.max(1, (int) (height * scale)));
-                            }
-                        });
-            } catch (IOException | RuntimeException ignored) { }
-        }
+        Drawable animated = decodeAnimatedDrawable(bytes, 1600);
+        if (animated != null) return animated;
         Bitmap bitmap = ThumbLoader.decodeEpubImage(bytes, 3200);
         return bitmap == null ? null : new BitmapDrawable(context.getResources(), bitmap);
     }

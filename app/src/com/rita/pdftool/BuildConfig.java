@@ -10,6 +10,6 @@ package com.rita.pdftool;
  * 结果 1.13.0 之后连着两个版本「关于 → 版本」都显示旧号。）
  */
 public class BuildConfig {
-    public static final String VERSION_NAME = "1.25.5";
-    public static final int VERSION_CODE = 187;
+    public static final String VERSION_NAME = "1.25.6";
+    public static final int VERSION_CODE = 188;
 }

@@ -90,11 +90,21 @@ fn add<'a>(result: &mut Vec<(String, Stream<'a>)>, spec: Dict<'a>, fallback: Str
         .or_else(|| spec.get::<hayro::hayro_syntax::object::String>(b"F"))
         .map(|s| decode_pdf_text(s.as_bytes()))
         .unwrap_or(fallback);
-    let gif_mime = stream
-        .dict()
-        .get::<Name>(b"Subtype")
-        .is_some_and(|value| value.as_ref() == b"image/gif");
-    if !name.to_ascii_lowercase().ends_with(".gif") && !gif_mime {
+    let subtype = stream.dict().get::<Name>(b"Subtype");
+    let lower = name.to_ascii_lowercase();
+    let is_gif = lower.ends_with(".gif")
+        || subtype
+            .as_ref()
+            .is_some_and(|value| value.as_ref() == b"image/gif");
+    let is_webp = lower.ends_with(".webp")
+        || subtype
+            .as_ref()
+            .is_some_and(|value| value.as_ref() == b"image/webp");
+    if !is_gif && !is_webp {
+        return;
+    }
+    // 静态 WebP 附件不混入动图列表；动图 WebP 才保留
+    if is_webp && !is_gif && data(&stream).is_none() {
         return;
     }
     if result
@@ -106,7 +116,7 @@ fn add<'a>(result: &mut Vec<(String, Stream<'a>)>, spec: Dict<'a>, fallback: Str
     let label: String = name.chars().filter(|c| !c.is_control()).take(256).collect();
     result.push((
         if label.is_empty() {
-            "GIF".into()
+            if is_webp { "WEBP".into() } else { "GIF".into() }
         } else {
             label
         },
@@ -139,8 +149,57 @@ pub(crate) fn data(stream: &Stream<'_>) -> Option<Vec<u8>> {
         }
         _ => return None,
     };
-    (result.len() >= 10 && (result.starts_with(b"GIF87a") || result.starts_with(b"GIF89a")))
-        .then_some(result)
+    is_animated_image(&result).then_some(result)
+}
+
+pub(crate) fn is_animated_webp(data: &[u8]) -> bool {
+    if data.len() < 30 {
+        return false;
+    }
+    if &data[0..4] != b"RIFF" || &data[8..12] != b"WEBP" || &data[12..16] != b"VP8X" {
+        return false;
+    }
+    let vp8x_size = u32::from_le_bytes([data[16], data[17], data[18], data[19]]) as usize;
+    if vp8x_size < 10 || 20usize.checked_add(vp8x_size).is_none_or(|end| end > data.len()) {
+        return false;
+    }
+    if (data[20] & 0x02) == 0 {
+        return false;
+    }
+    let Some(mut pos) = 20usize.checked_add((vp8x_size + 1) & !1) else {
+        return false;
+    };
+    for _ in 0..32 {
+        if pos.checked_add(8).is_none_or(|end| end > data.len()) {
+            break;
+        }
+        let fourcc = &data[pos..pos + 4];
+        let size =
+            u32::from_le_bytes([data[pos + 4], data[pos + 5], data[pos + 6], data[pos + 7]])
+                as usize;
+        let Some(payload_end) = pos.checked_add(8).and_then(|p| p.checked_add(size)) else {
+            return false;
+        };
+        if payload_end > data.len() {
+            return false;
+        }
+        if (fourcc == b"ANIM" && size >= 6) || (fourcc == b"ANMF" && size >= 16) {
+            return true;
+        }
+        let Some(padded) = size.checked_add(1).map(|s| s & !1) else {
+            return false;
+        };
+        let Some(next) = pos.checked_add(8).and_then(|p| p.checked_add(padded)) else {
+            return false;
+        };
+        pos = next;
+    }
+    false
+}
+
+fn is_animated_image(data: &[u8]) -> bool {
+    (data.len() >= 10 && (data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a")))
+        || is_animated_webp(data)
 }
 
 pub(crate) fn inflate(bytes: &[u8]) -> Option<Vec<u8>> {

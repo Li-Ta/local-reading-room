@@ -160,6 +160,7 @@ public class PdfActivity extends BaseActivity
         // 放在 onResume 是因为设置页是另一个 Activity，改完返回时视图还活着、
         // 直接用现有入口重排即可，不必重开文档。
         applyLayoutPrefsIfChanged();
+        if (pdfView != null) pdfView.setAnimationPaused(false);
     }
 
     /**
@@ -180,6 +181,7 @@ public class PdfActivity extends BaseActivity
             appliedRenderQuality = q;
             pdfView.setRenderQualityChanged();
         }
+        pdfView.setComicAnimAutoPlay(Prefs.isComicAnimAutoPlay());
     }
 
     /** 已应用到视图的档位（用于「只在变了才动手」，1.14.12） */
@@ -201,7 +203,10 @@ public class PdfActivity extends BaseActivity
         // 这里用"停"而不是"记住开着的状态回来接着跑"：
         // 跟"进书永远是停的"同一条原则，回来想继续就再点一下。
         ui.removeCallbacks(autoSleepStop);
-        if (pdfView != null && pdfView.isAutoReading()) pdfView.setAutoReading(false);
+        if (pdfView != null) {
+            if (pdfView.isAutoReading()) pdfView.setAutoReading(false);
+            pdfView.setAnimationPaused(true);
+        }
         // 离开阅读页就把高刷偏好还回去（1.14.3）。
         //
         // 窗口属性是跟着 Activity 走的，但某些 ROM 的刷新率控制器是
@@ -273,6 +278,7 @@ public class PdfActivity extends BaseActivity
         pdfView.setAutoCrop(Prefs.isAutoCrop());
         pdfView.setRtlPage(Prefs.isRtlPage());
         pdfView.setNightInvert(Prefs.isNightInvert());   // 夜间反色（1.13.4）
+        pdfView.setComicAnimAutoPlay(Prefs.isComicAnimAutoPlay());
         applyBrightness();
 
         if (Prefs.isKeepOn()) {
@@ -1575,16 +1581,31 @@ public class PdfActivity extends BaseActivity
         pdfView.requestGifNames(page, names -> {
             if (isFinishing() || isDestroyed() || chromeLock.isLocked()) return;
             if (names == null || names.length == 0) {
-                if (showEmpty) android.widget.Toast.makeText(this, comic ? "当前页没有 GIF 原图"
-                        : "未找到 GIF 附件。已转成静态图片的 GIF 无法播放。", android.widget.Toast.LENGTH_LONG).show();
+                if (showEmpty) android.widget.Toast.makeText(this, comic
+                        ? "当前页没有动图原图（支持 GIF / 动图 WebP）"
+                        : "未找到动图附件（支持 GIF / 动图 WebP）。已转成静态图片的动图无法播放。",
+                        android.widget.Toast.LENGTH_LONG).show();
                 return;
             }
             if (pdfView.isAutoReading()) stopAutoReading();
             java.util.function.IntConsumer preview = index -> pdfView.requestGif(page, index, bytes -> {
-                if (!isFinishing() && !isDestroyed() && !chromeLock.isLocked()) ReaderImageViewer.show(this, bytes);
+                if (!isFinishing() && !isDestroyed() && !chromeLock.isLocked()) {
+                    if (bytes == null) {
+                        android.widget.Toast.makeText(this, comic
+                                ? "当前动图无法播放或超过 16 MB 上限"
+                                : "该附件不是有效动图（仅支持 GIF / 动图 WebP，且不超过 16 MB）",
+                                android.widget.Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    String suggested = (index >= 0 && index < names.length) ? names[index] : null;
+                    pdfView.setAnimationPaused(true);
+                    ReaderImageViewer.show(this, suggested, () -> bytes, () -> {
+                        if (pdfView != null) pdfView.setAnimationPaused(false);
+                    });
+                }
             });
             if (comic && names.length == 1) preview.accept(0);
-            else AppDialogs.builder(this).setTitle(comic ? "GIF 原图" : "GIF 附件")
+            else AppDialogs.builder(this).setTitle(comic ? "动图原图" : "动图附件")
                     .setItems(names, (d, index) -> preview.accept(index)).setNegativeButton("取消", null).show();
         });
     }

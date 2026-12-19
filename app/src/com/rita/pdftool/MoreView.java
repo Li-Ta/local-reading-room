@@ -264,6 +264,12 @@ public class MoreView extends LinearLayout {
                         switchRow("读完接下一卷", Prefs.isAutoNext(), Prefs::setAutoNext),
                         clickRow("自动阅读速度", Prefs.autoReadSpeedLabel(Prefs.getAutoReadSpeed()), v -> pickAutoReadSpeed()),
                         clickRow("工具栏自动收起", Prefs.autoHideLabel(Prefs.getAutoHideSec()), v -> pickAutoHide()),
+                        switchRow("漫画动图自动播放", Prefs.isComicAnimAutoPlay(), v -> {
+                            Prefs.setComicAnimAutoPlay(v);
+                            ((MainActivity) ctx).toast(v
+                                    ? "已开启，阅读漫画时自动播放 GIF 与动图 WebP"
+                                    : "已关闭动图自动播放，长按仍可查看动图");
+                        }),
                         switchRow("阅读时屏幕常亮", Prefs.isKeepOn(), Prefs::setKeepOn));
                 break;
             case LIBRARY:

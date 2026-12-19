@@ -531,8 +531,16 @@ public class PdfView extends View {
     // ---------- 复用对象 ----------
     private final Paint bmpPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint gifBadge = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final android.util.SparseBooleanArray comicGifs = new android.util.SparseBooleanArray();
-    private final java.util.Set<Integer> pendingComicGifs = new java.util.HashSet<>();
+    private final android.util.SparseIntArray comicAnimTypes = new android.util.SparseIntArray();
+    private final java.util.Set<Integer> pendingComicAnims = new java.util.HashSet<>();
+    private static final int MAX_ANIMATED_PAGES = 2;
+    private volatile boolean comicAnimAutoPlay = true;
+    private boolean animationPaused = false;
+    private final java.util.LinkedHashMap<Integer, android.graphics.drawable.Drawable> animatedPages =
+            new java.util.LinkedHashMap<>(4, 0.75f, true);
+    private final java.util.Set<Integer> pendingAnimatedPages = new java.util.HashSet<>();
+    private final java.util.Set<Integer> failedAnimatedPages = new java.util.HashSet<>();
+    private final android.util.SparseBooleanArray visibleAnimatedPages = new android.util.SparseBooleanArray();
     private final Paint bgPaint = new Paint();
     private final Paint hudPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint phPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -849,8 +857,9 @@ public class PdfView extends View {
         if (cache != null) { cache.evictAll(); cache = null; }
         setSuppressRender(false);
         pageCount = 0;
-        comicGifs.clear();
-        pendingComicGifs.clear();
+        comicAnimTypes.clear();
+        pendingComicAnims.clear();
+        clearAnimatedPages();
         pageRatios = null;
         pageTops = null;
         pageHeights = null;
@@ -871,6 +880,128 @@ public class PdfView extends View {
 
     void requestGif(int page, int index, java.util.function.Consumer<byte[]> callback) {
         requestReaderData(e -> e instanceof ComicEngine ? ((ComicEngine) e).gifPage(page) : e.gifBytes(page, index), callback);
+    }
+
+    private void requestComicAnimType(int page, java.util.function.Consumer<Byte> callback) {
+        requestReaderData(e -> e instanceof ComicEngine
+                ? ((ComicEngine) e).animatedPageType(page) : ImageHeaderProbe.ANIM_NONE, callback);
+    }
+
+    public void setComicAnimAutoPlay(boolean on) {
+        if (comicAnimAutoPlay == on) return;
+        comicAnimAutoPlay = on;
+        if (!on) clearAnimatedPages();
+        invalidate();
+    }
+
+    public boolean isComicAnimAutoPlay() { return comicAnimAutoPlay; }
+
+    public void setAnimationPaused(boolean paused) {
+        if (animationPaused == paused) return;
+        animationPaused = paused;
+        syncAnimatedPlayback();
+        if (!paused) invalidate();
+    }
+
+    private void releaseAnimatedDrawable(android.graphics.drawable.Drawable d) {
+        if (d == null) return;
+        if (d instanceof android.graphics.drawable.Animatable) {
+            ((android.graphics.drawable.Animatable) d).stop();
+        }
+        unscheduleDrawable(d);
+        d.setCallback(null);
+    }
+
+    private void clearAnimatedPages() {
+        for (android.graphics.drawable.Drawable d : animatedPages.values()) {
+            releaseAnimatedDrawable(d);
+        }
+        animatedPages.clear();
+        pendingAnimatedPages.clear();
+        failedAnimatedPages.clear();
+        visibleAnimatedPages.clear();
+    }
+
+    private void syncAnimatedPlayback() {
+        boolean active = comicAnimAutoPlay && !animationPaused
+                && isAttachedToWindow() && getWindowVisibility() == VISIBLE;
+        for (java.util.Map.Entry<Integer, android.graphics.drawable.Drawable> entry : animatedPages.entrySet()) {
+            android.graphics.drawable.Drawable d = entry.getValue();
+            if (!(d instanceof android.graphics.drawable.Animatable)) continue;
+            android.graphics.drawable.Animatable anim = (android.graphics.drawable.Animatable) d;
+            boolean shouldRun = active && visibleAnimatedPages.get(entry.getKey(), false);
+            if (shouldRun) {
+                if (!anim.isRunning()) anim.start();
+            } else if (anim.isRunning()) {
+                anim.stop();
+            }
+        }
+    }
+
+    private void enqueueAnimatedPage(int index) {
+        if (android.os.Build.VERSION.SDK_INT < 28 || !comicAnimAutoPlay || animationPaused) return;
+        if (animatedPages.containsKey(index) || failedAnimatedPages.contains(index)) return;
+        if (pendingAnimatedPages.size() >= 2 || !pendingAnimatedPages.add(index)) return;
+        final int docSeq = openSeq;
+        final int maxEdge = Math.max(960, Math.min(1600, Math.max(getWidth(), getHeight())));
+        requestReaderData(e -> {
+            if (!(e instanceof ComicEngine)) return null;
+            ComicEngine ce = (ComicEngine) e;
+            return ce.canInlineAnimate(index) ? ce.gifPage(index) : null;
+        }, bytes -> {
+            if (docSeq != openSeq) return;
+            if (bytes == null || !comicAnimAutoPlay) {
+                pendingAnimatedPages.remove(index);
+                if (bytes == null) failedAnimatedPages.add(index);
+                return;
+            }
+            ReaderImageViewer.decodeAsync(() -> {
+                android.graphics.drawable.Drawable decoded =
+                        ReaderImageViewer.decodeAnimatedDrawable(bytes, maxEdge);
+                MAIN_HANDLER.post(() -> {
+                    if (docSeq != openSeq || !renderRunning || !comicAnimAutoPlay || !isAttachedToWindow()) {
+                        releaseAnimatedDrawable(decoded);
+                        return;
+                    }
+                    pendingAnimatedPages.remove(index);
+                    if (decoded instanceof android.graphics.drawable.Animatable
+                            && decoded.getIntrinsicWidth() > 0 && decoded.getIntrinsicHeight() > 0) {
+                        android.graphics.drawable.Drawable prev = animatedPages.remove(index);
+                        if (prev != null) releaseAnimatedDrawable(prev);
+                        while (animatedPages.size() >= MAX_ANIMATED_PAGES) {
+                            java.util.Iterator<java.util.Map.Entry<Integer, android.graphics.drawable.Drawable>> it =
+                                    animatedPages.entrySet().iterator();
+                            if (!it.hasNext()) break;
+                            java.util.Map.Entry<Integer, android.graphics.drawable.Drawable> eldest = it.next();
+                            it.remove();
+                            releaseAnimatedDrawable(eldest.getValue());
+                        }
+                        decoded.setCallback(PdfView.this);
+                        animatedPages.put(index, decoded);
+                        invalidate();
+                    } else {
+                        releaseAnimatedDrawable(decoded);
+                        failedAnimatedPages.add(index);
+                    }
+                });
+            });
+        });
+    }
+
+    @Override
+    protected boolean verifyDrawable(android.graphics.drawable.Drawable who) {
+        if (who != null) {
+            for (android.graphics.drawable.Drawable d : animatedPages.values()) {
+                if (d == who) return true;
+            }
+        }
+        return super.verifyDrawable(who);
+    }
+
+    @Override
+    protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        syncAnimatedPlayback();
     }
 
     /** 在渲染线程读取当前漫画页的原图字节（供保存到手机相册用）。 */
@@ -2236,8 +2367,9 @@ public class PdfView extends View {
             return null;
         }
 
-        // 自动裁白边：检测出内容边界就裁掉多余的空白
-        if (autoCrop) {
+        // 自动裁白边：检测出内容边界就裁掉多余的空白（动图页跳过，避免后续帧被首帧裁边切掉）
+        if (autoCrop && !(e instanceof ComicEngine
+                && ((ComicEngine) e).animatedPageType(index) != ImageHeaderProbe.ANIM_NONE)) {
             AutoCrop.Rect r = AutoCrop.detect(bm);
             if (r != null) {
                 // ⚠️ 只有「裁边结果真的变了」才值得更新缓存并触发重排。
@@ -2358,8 +2490,10 @@ public class PdfView extends View {
         // 代价是每帧一次二分（O(log n)），相比一帧的绘制开销可以忽略。
         if (vertical) updateCurrentByScroll();
 
+        visibleAnimatedPages.clear();
         if (vertical) drawVertical(canvas);
         else drawHorizontal(canvas);
+        syncAnimatedPlayback();
         drawHud(canvas);
     }
 
@@ -2463,6 +2597,10 @@ public class PdfView extends View {
             c.evictAll();
             freed = before > 0;
             if (Debug.ON) Debug.log("trimMemory level=" + level + " 释放位图缓存 " + before + " 字节");
+        }
+        if (!animatedPages.isEmpty()) {
+            clearAnimatedPages();
+            freed = true;
         }
         // 保留 cropCache（仅几 KB 小 Rect），避免切回阅读页时页面比例跳变导致滚位漂移
         return freed;
@@ -2622,21 +2760,62 @@ public class PdfView extends View {
     }
 
     private void drawPage(Canvas canvas, int index, float left, float top, float w, float h) {
-        drawPageBitmap(canvas, index, left, top, w, h);
-        if (!(engine instanceof ComicEngine)) return;
-        if (comicGifs.indexOfKey(index) < 0) {
-            if (pendingComicGifs.size() < 6 && pendingComicGifs.add(index)) {
-                requestGifNames(index, names -> {
-                    comicGifs.put(index, names != null && names.length > 0);
-                    pendingComicGifs.remove(index);
-                    if (names != null && names.length > 0) invalidate();
+        if (!(engine instanceof ComicEngine)) {
+            drawPageBitmap(canvas, index, left, top, w, h);
+            return;
+        }
+        byte animType;
+        int pos = comicAnimTypes.indexOfKey(index);
+        if (pos < 0) {
+            animType = ImageHeaderProbe.ANIM_NONE;
+            if (pendingComicAnims.size() < 6 && pendingComicAnims.add(index)) {
+                requestComicAnimType(index, type -> {
+                    byte resolved = type == null ? ImageHeaderProbe.ANIM_NONE : type;
+                    comicAnimTypes.put(index, resolved);
+                    pendingComicAnims.remove(index);
+                    if (resolved != ImageHeaderProbe.ANIM_NONE) invalidate();
                 });
             }
-        } else if (comicGifs.get(index)) {
-            float density = getResources().getDisplayMetrics().density;
-            float x = Math.max(0, left) + 7 * density, y = Math.max(0, top) + 7 * density;
-            if (x + 28 * density < left + w && y + 19 * density < top + h)
-                ReaderImageViewer.drawBadge(canvas, gifBadge, x, y, density);
+        } else {
+            animType = (byte) comicAnimTypes.valueAt(pos);
+        }
+
+        boolean drewAnimated = false;
+        if (animType != ImageHeaderProbe.ANIM_NONE && comicAnimAutoPlay
+                && android.os.Build.VERSION.SDK_INT >= 28) {
+            android.graphics.drawable.Drawable animDrawable = animatedPages.get(index);
+            if (animDrawable instanceof android.graphics.drawable.Animatable
+                    && animDrawable.getIntrinsicWidth() > 0 && animDrawable.getIntrinsicHeight() > 0) {
+                int iw = animDrawable.getIntrinsicWidth(), ih = animDrawable.getIntrinsicHeight();
+                float s = Math.min(w / iw, h / ih);
+                float dw = iw * s, dh = ih * s;
+                float dx = left + (w - dw) / 2f, dy = top + (h - dh) / 2f;
+                animDrawable.setColorFilter(bmpPaint.getColorFilter());
+                animDrawable.setBounds(0, 0, iw, ih);
+                int save = canvas.save();
+                canvas.translate(dx, dy);
+                canvas.scale(s, s);
+                animDrawable.draw(canvas);
+                canvas.restoreToCount(save);
+                visibleAnimatedPages.put(index, true);
+                drewAnimated = true;
+            } else if (!flinging && !animationPaused
+                    && isAttachedToWindow() && getWindowVisibility() == VISIBLE) {
+                enqueueAnimatedPage(index);
+            }
+        }
+        if (!drewAnimated) {
+            drawPageBitmap(canvas, index, left, top, w, h);
+        }
+        if (animType != ImageHeaderProbe.ANIM_NONE) {
+            String badge = ImageHeaderProbe.badgeText(animType);
+            if (badge != null) {
+                float density = getResources().getDisplayMetrics().density;
+                float x = Math.max(0, left) + 7 * density, y = Math.max(0, top) + 7 * density;
+                if (x + 36 * density < left + w && y + 19 * density < top + h) {
+                    ReaderImageViewer.drawBadge(canvas, gifBadge, x, y, density, badge);
+                }
+            }
         }
     }
 

@@ -31,7 +31,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 final class ComicIndex {
 
     private static final int MAGIC = 0x43494458;
-    private static final int VERSION = 2;
+    private static final int VERSION = 3;
 
     /** 每片目标像素（ARGB 下约 8.8 MB）。 */
     private static final long SLICE_PIXELS = 2_200_000L;
@@ -48,6 +48,8 @@ final class ComicIndex {
     final int[] h;
     /** 0=正常 3=180° 6=90° 8=270° */
     final byte[] orient;
+    /** 0=静态 1=GIF 2=动图 WebP */
+    final byte[] anim;
 
     /** 每张图切成几页 */
     private final int[] slices;
@@ -61,11 +63,12 @@ final class ComicIndex {
     private int unprobedCount;
     private final File cacheTarget;
 
-    private ComicIndex(int[] w, int[] h, byte[] orient, float defaultRatio, int unprobedCount, File cacheTarget) {
+    private ComicIndex(int[] w, int[] h, byte[] orient, byte[] anim, float defaultRatio, int unprobedCount, File cacheTarget) {
         this.n = w.length;
         this.w = w;
         this.h = h;
         this.orient = orient;
+        this.anim = anim;
         this.defaultRatio = defaultRatio > 0.05f ? defaultRatio : 1.414f;
         this.unprobedCount = unprobedCount;
         this.cacheTarget = cacheTarget;
@@ -123,9 +126,23 @@ final class ComicIndex {
         w[img] = dim[0];
         h[img] = dim[1];
         orient[img] = (byte) dim[2];
+        anim[img] = (byte) dim[3];
         if (unprobedCount > 0 && --unprobedCount == 0 && cacheTarget != null && validCount() > 0) {
             save(this, cacheTarget);
         }
+    }
+
+    /** 该页所属图片的动图类型（0=静态 1=GIF 2=动图 WebP）。 */
+    byte animType(int page) {
+        if (page < 0 || page >= pageCount) return ImageHeaderProbe.ANIM_NONE;
+        int img = imageOf(page);
+        return (w[img] > 0 && h[img] > 0) ? anim[img] : ImageHeaderProbe.ANIM_NONE;
+    }
+
+    /** 该页所属图片是否被切成了多张虚拟页。 */
+    boolean isSliced(int page) {
+        if (page < 0 || page >= pageCount) return false;
+        return slices[imageOf(page)] > 1;
     }
 
     /** 这一页属于第几张图（二分前缀和）。 */
@@ -217,7 +234,7 @@ final class ComicIndex {
     private static File cacheFile(File f, File dir) {
         if (dir == null || f == null) return null;
         try {
-            String key = f.getAbsolutePath() + "|" + f.length() + "|" + f.lastModified() + "|v3";
+            String key = f.getAbsolutePath() + "|" + f.length() + "|" + f.lastModified() + "|v4";
             File sub = new File(dir, "comic_idx");
             if (!sub.isDirectory() && !sub.mkdirs()) return null;
             return new File(sub, Util.shortHash(key) + ".cidx");
@@ -231,6 +248,7 @@ final class ComicIndex {
         int[] w = new int[n];
         int[] h = new int[n];
         byte[] o = new byte[n];
+        byte[] a = new byte[n];
 
         // 1) 本地图片目录：多线程并行读头（ImageHeaderProbe 仅读前几 KB）
         if (n >= 12 && src.directFile(0) != null) {
@@ -247,6 +265,7 @@ final class ComicIndex {
                             w[i] = dim[0];
                             h[i] = dim[1];
                             o[i] = (byte) dim[2];
+                            a[i] = (byte) dim[3];
                         }
                     } finally {
                         done.countDown();
@@ -256,7 +275,7 @@ final class ComicIndex {
                 worker.start();
             }
             try { done.await(); } catch (InterruptedException ignored) { }
-            return new ComicIndex(w, h, o, medianRatio(w, h, n), 0, cacheTarget);
+            return new ComicIndex(w, h, o, a, medianRatio(w, h, n), 0, cacheTarget);
         }
 
         // 2) RAR / 7z 大压缩包：首屏仅探测前 6 页；非条漫时其余页按需探测，实现秒开
@@ -271,6 +290,7 @@ final class ComicIndex {
                 w[i] = dim[0];
                 h[i] = dim[1];
                 o[i] = (byte) dim[2];
+                a[i] = (byte) dim[3];
                 if (w[i] > 0 && h[i] > 0) {
                     validInitial++;
                     if (h[i] / (double) w[i] >= SLICE_MIN_RATIO) hasWebtoon = true;
@@ -281,7 +301,7 @@ final class ComicIndex {
                     w[i] = -1;
                     h[i] = -1;
                 }
-                return new ComicIndex(w, h, o, medianRatio(w, h, initial), n - initial, cacheTarget);
+                return new ComicIndex(w, h, o, a, medianRatio(w, h, initial), n - initial, cacheTarget);
             }
             // 条漫或前几页全坏：继续补齐剩余页，保持切片/错误诊断准确
             for (int i = initial; i < n; i++) {
@@ -289,8 +309,9 @@ final class ComicIndex {
                 w[i] = dim[0];
                 h[i] = dim[1];
                 o[i] = (byte) dim[2];
+                a[i] = (byte) dim[3];
             }
-            return new ComicIndex(w, h, o, medianRatio(w, h, n), 0, cacheTarget);
+            return new ComicIndex(w, h, o, a, medianRatio(w, h, n), 0, cacheTarget);
         }
 
         // 3) ZIP / 小包：单趟纯 Java 图片头快解
@@ -299,11 +320,12 @@ final class ComicIndex {
             w[i] = dim[0];
             h[i] = dim[1];
             o[i] = (byte) dim[2];
+            a[i] = (byte) dim[3];
             if (Debug.ON && i > 0 && i % 500 == 0) {
                 Debug.log("comicIndex: " + i + "/" + n);
             }
         }
-        return new ComicIndex(w, h, o, medianRatio(w, h, n), 0, cacheTarget);
+        return new ComicIndex(w, h, o, a, medianRatio(w, h, n), 0, cacheTarget);
     }
 
     private static float medianRatio(int[] w, int[] h, int limit) {
@@ -319,13 +341,13 @@ final class ComicIndex {
         return valid[count / 2];
     }
 
-    /** 探测单张图片宽高与 EXIF 方向：优先纯 Java 读头，失败再回退 BitmapFactory + ExifInterface。 */
+    /** 探测单张图片宽高、EXIF 方向与动图标记：优先纯 Java 读头，失败再回退 BitmapFactory + ExifInterface。 */
     private static int[] probeOne(ComicSource src, int i) {
         File direct = src.directFile(i);
         if (direct != null) {
             ImageHeaderProbe.Info fast = ImageHeaderProbe.probe(direct);
             if (fast != null) {
-                return new int[]{fast.width, fast.height, fast.orient};
+                return new int[]{fast.width, fast.height, fast.orient, fast.anim};
             }
             return probeFileFallback(direct);
         }
@@ -336,7 +358,7 @@ final class ComicIndex {
             fastIn = src.open(i);
             ImageHeaderProbe.Info fast = ImageHeaderProbe.probe(fastIn);
             if (fast != null) {
-                return new int[]{fast.width, fast.height, fast.orient};
+                return new int[]{fast.width, fast.height, fast.orient, fast.anim};
             }
         } catch (Throwable ignored) {
         } finally {
@@ -361,7 +383,7 @@ final class ComicIndex {
             }
         } catch (Throwable ignored) { }
         if (ori == 6 || ori == 8) { int t = pw; pw = ph; ph = t; }
-        return new int[]{pw, ph, ori};
+        return new int[]{pw, ph, ori, ImageHeaderProbe.ANIM_NONE};
     }
 
     private static int[] probeStreamFallback(ComicSource src, int i) {
@@ -406,7 +428,7 @@ final class ComicIndex {
             }
         }
         if (ori == 6 || ori == 8) { int t = pw; pw = ph; ph = t; }
-        return new int[]{pw, ph, ori};
+        return new int[]{pw, ph, ori, ImageHeaderProbe.ANIM_NONE};
     }
 
     private static byte readExifOriFile(String path) {
@@ -442,12 +464,14 @@ final class ComicIndex {
             int[] w = new int[n];
             int[] h = new int[n];
             byte[] o = new byte[n];
+            byte[] a = new byte[n];
             for (int i = 0; i < n; i++) {
                 w[i] = in.readInt();
                 h[i] = in.readInt();
                 o[i] = in.readByte();
+                a[i] = in.readByte();
             }
-            return new ComicIndex(w, h, o, medianRatio(w, h, n), 0, f);
+            return new ComicIndex(w, h, o, a, medianRatio(w, h, n), 0, f);
         } catch (Throwable t) {
             return null;
         } finally {
@@ -468,6 +492,7 @@ final class ComicIndex {
                 out.writeInt(idx.w[i]);
                 out.writeInt(idx.h[i]);
                 out.writeByte(idx.orient[i]);
+                out.writeByte(idx.anim[i]);
             }
             out.flush();
             out.close();

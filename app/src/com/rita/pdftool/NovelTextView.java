@@ -35,7 +35,7 @@ public class NovelTextView extends View {
     private final Paint stickyText = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint imagePaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint gifBadge = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final android.util.LruCache<String, Boolean> gifImages = new android.util.LruCache<>(256);
+    private final android.util.LruCache<String, Byte> animatedImages = new android.util.LruCache<>(256);
     private final java.util.List<VisibleImage> visibleImages = new java.util.ArrayList<>();
     private final android.graphics.RectF imageBounds = new android.graphics.RectF();
     private final android.os.Handler imageUi = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -250,7 +250,7 @@ public class NovelTextView extends View {
         if (source != src) {
             layouts.evictAll();
             illustrations.evictAll();
-            gifImages.evictAll();
+            animatedImages.evictAll();
             failedIllustrations.evictAll();
             pendingIllustrations.clear();
         }
@@ -752,9 +752,13 @@ public class NovelTextView extends View {
             float left = x + (width - w) * 0.5f, top = y + (height - h) * 0.5f;
             imageBounds.set(left, top, left + w, top + h);
             canvas.drawBitmap(bitmap, null, imageBounds, imagePaint);
-            if (Boolean.TRUE.equals(gifImages.get(path))) {
-                float density = getResources().getDisplayMetrics().density;
-                ReaderImageViewer.drawBadge(canvas, gifBadge, left + 5f * density, top + 5f * density, density);
+            Byte animType = animatedImages.get(path);
+            if (animType != null && animType != ImageHeaderProbe.ANIM_NONE) {
+                String badge = ImageHeaderProbe.badgeText(animType);
+                if (badge != null) {
+                    float density = getResources().getDisplayMetrics().density;
+                    ReaderImageViewer.drawBadge(canvas, gifBadge, left + 5f * density, top + 5f * density, density, badge);
+                }
             }
             android.graphics.RectF hit = new android.graphics.RectF(imageBounds);
             if (hit.intersect(x, getPaddingTop(), x + width, getHeight() - getPaddingBottom()))
@@ -773,12 +777,12 @@ public class NovelTextView extends View {
             try { raw = book.readIllustration(path); decoded = ThumbLoader.decodeEpubImage(raw, 1600); }
             catch (RuntimeException | OutOfMemoryError ignored) { }
             final android.graphics.Bitmap result = decoded;
-            final boolean gif = ReaderImageViewer.isGif(raw);
+            final byte animType = ImageHeaderProbe.detectAnimated(raw);
             imageUi.post(() -> {
                 if (source != book) return;
                 pendingIllustrations.remove(path);
                 if (result == null) failedIllustrations.put(path, true);
-                else { illustrations.put(path, result); gifImages.put(path, gif); }
+                else { illustrations.put(path, result); animatedImages.put(path, animType); }
                 invalidate();
             });
         });

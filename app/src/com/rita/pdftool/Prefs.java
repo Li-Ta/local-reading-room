@@ -188,6 +188,10 @@ public class Prefs {
     public static boolean isNightInvert() { return sp.getBoolean("night_invert", false); }
     public static void setNightInvert(boolean v) { sp.edit().putBoolean("night_invert", v).apply(); }
 
+    /** 漫画阅读页内直接播放 GIF / 动图 WebP（Android 9+；默认开启）。 */
+    public static boolean isComicAnimAutoPlay() { return sp.getBoolean("comic_anim_autoplay", true); }
+    public static void setComicAnimAutoPlay(boolean v) { sp.edit().putBoolean("comic_anim_autoplay", v).apply(); }
+
     /**
      * 把同目录下的同系列文件折叠成一条（1.9.2）。
      *
@@ -1415,6 +1419,7 @@ public class Prefs {
             "auto_night",           // 夜间模式跟随系统
             "auto_crop",            // 自动裁白边
             "night_invert",         // 夜间反色
+            "comic_anim_autoplay",  // 漫画动图自动播放
             "fold_series",          // 按系列合并同名文件
             "brightness",           // 阅读亮度
             "auto_hide_sec",        // 工具栏自动收起

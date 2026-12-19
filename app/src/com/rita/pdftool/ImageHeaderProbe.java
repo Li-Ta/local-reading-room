@@ -15,18 +15,84 @@ import java.io.InputStream;
  */
 public final class ImageHeaderProbe {
 
+    public static final byte ANIM_NONE = 0;
+    public static final byte ANIM_GIF = 1;
+    public static final byte ANIM_WEBP = 2;
+
     public static final class Info {
         /** 已按 EXIF 90°/270° 交换后的视觉宽、高 */
         public final int width;
         public final int height;
         /** 0=正常 3=180° 6=90° 8=270° */
         public final byte orient;
+        /** 0=静态 1=GIF 2=动图 WebP */
+        public final byte anim;
 
         Info(int width, int height, byte orient) {
+            this(width, height, orient, ANIM_NONE);
+        }
+
+        Info(int width, int height, byte orient, byte anim) {
             this.width = width;
             this.height = height;
             this.orient = orient;
+            this.anim = anim;
         }
+    }
+
+    /** 动图角标文案；静态图返回 null。 */
+    public static String badgeText(byte anim) {
+        if (anim == ANIM_GIF) return "GIF";
+        if (anim == ANIM_WEBP) return "WEBP";
+        return null;
+    }
+
+    public static boolean isGif(byte[] data) {
+        return data != null && data.length >= 10 && data[0] == 'G' && data[1] == 'I' && data[2] == 'F'
+                && data[3] == '8' && (data[4] == '7' || data[4] == '9') && data[5] == 'a';
+    }
+
+    /**
+     * 精确判定完整字节是否为动图 WebP（RIFF WEBP + VP8X 动画标志位 + 合法 ANIM/ANMF 块）。
+     * 静态 WebP（VP8 / VP8L / 未置动画位的 VP8X）一律返回 false。
+     */
+    public static boolean isAnimatedWebp(byte[] data) {
+        if (data == null || data.length < 30) return false;
+        if (data[0] != 'R' || data[1] != 'I' || data[2] != 'F' || data[3] != 'F'
+                || data[8] != 'W' || data[9] != 'E' || data[10] != 'B' || data[11] != 'P') {
+            return false;
+        }
+        if (data[12] != 'V' || data[13] != 'P' || data[14] != '8' || data[15] != 'X') {
+            return false;
+        }
+        long vp8xSize = le32(data, 16) & 0xFFFFFFFFL;
+        if (vp8xSize < 10 || 20L + vp8xSize > data.length) return false;
+        if ((data[20] & 0x02) == 0) return false;
+        long pos = 20L + ((vp8xSize + 1L) & ~1L);
+        for (int chunks = 0; chunks < 32 && pos + 8L <= data.length; chunks++) {
+            int o = (int) pos;
+            long size = le32(data, o + 4) & 0xFFFFFFFFL;
+            long next = pos + 8L + ((size + 1L) & ~1L);
+            if (next < pos || pos + 8L + size > data.length) return false;
+            if (data[o] == 'A' && data[o + 1] == 'N' && data[o + 2] == 'I' && data[o + 3] == 'M' && size >= 6) {
+                return true;
+            }
+            if (data[o] == 'A' && data[o + 1] == 'N' && data[o + 2] == 'M' && data[o + 3] == 'F' && size >= 16) {
+                return true;
+            }
+            pos = next;
+        }
+        return false;
+    }
+
+    public static byte detectAnimated(byte[] data) {
+        if (isGif(data)) return ANIM_GIF;
+        if (isAnimatedWebp(data)) return ANIM_WEBP;
+        return ANIM_NONE;
+    }
+
+    public static boolean isAnimated(byte[] data) {
+        return detectAnimated(data) != ANIM_NONE;
     }
 
     private static final int MAX_JPEG_SCAN_BYTES = 256 * 1024;
@@ -64,7 +130,7 @@ public final class ImageHeaderProbe {
                     && head[3] == '8' && (head[4] == '7' || head[4] == '9') && head[5] == 'a') {
                 int w = le16(head, 6);
                 int h = le16(head, 8);
-                return (w > 0 && h > 0) ? new Info(w, h, (byte) 0) : null;
+                return (w > 0 && h > 0) ? new Info(w, h, (byte) 0, ANIM_GIF) : null;
             }
 
             // BMP: BM
@@ -94,11 +160,14 @@ public final class ImageHeaderProbe {
         byte[] chunk = new byte[18];
         int got = readFullyUpTo(in, chunk, 0, 18);
         if (got < 14) return null;
-        // VP8X (extended): flags(1)+reserved(3)+width-1(3)+height-1(3)
+        // VP8X (extended): chunkSize(4)+flags(1)+reserved(3)+width-1(3)+height-1(3)
         if (chunk[0] == 'V' && chunk[1] == 'P' && chunk[2] == '8' && chunk[3] == 'X' && got >= 18) {
+            long chunkSize = le32(chunk, 4) & 0xFFFFFFFFL;
+            if (chunkSize < 10) return null;
+            byte anim = (chunk[8] & 0x02) != 0 ? ANIM_WEBP : ANIM_NONE;
             int w = 1 + ((chunk[12] & 0xFF) | ((chunk[13] & 0xFF) << 8) | ((chunk[14] & 0xFF) << 16));
             int h = 1 + ((chunk[15] & 0xFF) | ((chunk[16] & 0xFF) << 8) | ((chunk[17] & 0xFF) << 16));
-            return (w > 0 && h > 0) ? new Info(w, h, (byte) 0) : null;
+            return (w > 0 && h > 0) ? new Info(w, h, (byte) 0, anim) : null;
         }
         // VP8L (lossless): signature 0x2F at byte 8, then 14-bit w-1, 14-bit h-1
         if (chunk[0] == 'V' && chunk[1] == 'P' && chunk[2] == '8' && chunk[3] == 'L'

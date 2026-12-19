@@ -90,8 +90,56 @@ public final class ThumbQueueTest {
 
         byte[] gif = {'G', 'I', 'F', '8', '9', 'a', 0x40, 0x01, (byte) 0xF0, 0x00}; // 320x240
         ImageHeaderProbe.Info gifInfo = ImageHeaderProbe.probe(new java.io.ByteArrayInputStream(gif));
-        check("ImageHeaderProbe 解析 GIF 320x240",
-                gifInfo != null && gifInfo.width == 320 && gifInfo.height == 240);
+        check("ImageHeaderProbe 解析 GIF 320x240 且标为 GIF 动图",
+                gifInfo != null && gifInfo.width == 320 && gifInfo.height == 240
+                        && gifInfo.anim == ImageHeaderProbe.ANIM_GIF
+                        && ImageHeaderProbe.isGif(gif)
+                        && ImageHeaderProbe.detectAnimated(gif) == ImageHeaderProbe.ANIM_GIF
+                        && "GIF".equals(ImageHeaderProbe.badgeText(gifInfo.anim)));
+
+        // 动图 WebP（RIFF WEBP + VP8X animation bit 0x02 + ANIM chunk，640x480）
+        byte[] animWebp = {
+                'R', 'I', 'F', 'F', 36, 0, 0, 0, 'W', 'E', 'B', 'P',
+                'V', 'P', '8', 'X', 10, 0, 0, 0,
+                0x02, 0, 0, 0, // flags: Animation bit = 1
+                (byte) 0x7F, 0x02, 0x00, // width - 1 = 639 -> 640
+                (byte) 0xDF, 0x01, 0x00, // height - 1 = 479 -> 480
+                'A', 'N', 'I', 'M', 6, 0, 0, 0,
+                0, 0, 0, 0, 0, 0
+        };
+        ImageHeaderProbe.Info animWebpInfo = ImageHeaderProbe.probe(new java.io.ByteArrayInputStream(animWebp));
+        check("ImageHeaderProbe 解析动图 WebP 640x480 并标为 ANIM_WEBP",
+                animWebpInfo != null && animWebpInfo.width == 640 && animWebpInfo.height == 480
+                        && animWebpInfo.anim == ImageHeaderProbe.ANIM_WEBP
+                        && ImageHeaderProbe.isAnimatedWebp(animWebp)
+                        && ImageHeaderProbe.isAnimated(animWebp)
+                        && "WEBP".equals(ImageHeaderProbe.badgeText(animWebpInfo.anim)));
+
+        // 静态扩展 WebP（VP8X 仅带 Alpha 位 0x10，无动画位 0x02）
+        byte[] staticVp8xWebp = {
+                'R', 'I', 'F', 'F', 22, 0, 0, 0, 'W', 'E', 'B', 'P',
+                'V', 'P', '8', 'X', 10, 0, 0, 0,
+                0x10, 0, 0, 0, // Alpha only, no Animation
+                (byte) 0x8F, 0x01, 0x00, // 400
+                (byte) 0x2B, 0x01, 0x00  // 300
+        };
+        ImageHeaderProbe.Info staticVp8xInfo = ImageHeaderProbe.probe(new java.io.ByteArrayInputStream(staticVp8xWebp));
+        check("ImageHeaderProbe 识别静态 VP8X WebP 400x300 不误判为动图",
+                staticVp8xInfo != null && staticVp8xInfo.width == 400 && staticVp8xInfo.height == 300
+                        && staticVp8xInfo.anim == ImageHeaderProbe.ANIM_NONE
+                        && !ImageHeaderProbe.isAnimatedWebp(staticVp8xWebp)
+                        && !ImageHeaderProbe.isAnimated(staticVp8xWebp));
+
+        // 静态无损 WebP（VP8L）与截断的伪造 VP8X（有 0x02 标志但无 ANIM/ANMF 块）
+        byte[] staticVp8lWebp = {
+                'R', 'I', 'F', 'F', 16, 0, 0, 0, 'W', 'E', 'B', 'P',
+                'V', 'P', '8', 'L', 5, 0, 0, 0,
+                0x2F, 0x63, 0x00, 0x19, 0x00
+        };
+        byte[] fakeAnimWebp = java.util.Arrays.copyOf(animWebp, 30);
+        check("静态 VP8L 与无 ANIM/ANMF 块的截断 WebP 不判定为可播放动图",
+                !ImageHeaderProbe.isAnimatedWebp(staticVp8lWebp)
+                        && !ImageHeaderProbe.isAnimatedWebp(fakeAnimWebp));
 
         byte[] jpegExif90 = {
                 (byte) 0xFF, (byte) 0xD8,

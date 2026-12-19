@@ -14,6 +14,22 @@ use hayro::hayro_syntax::Pdf;
 use std::io::Write;
 
 const SAMPLE_GIF: &[u8] = b"GIF89a\x01\x00\x01\x00\x00\x00\x00;";
+const SAMPLE_ANIM_WEBP: &[u8] = &[
+    b'R', b'I', b'F', b'F', 36, 0, 0, 0, b'W', b'E', b'B', b'P',
+    b'V', b'P', b'8', b'X', 10, 0, 0, 0,
+    0x02, 0, 0, 0, // Animation bit
+    0x09, 0, 0, // width-1
+    0x09, 0, 0, // height-1
+    b'A', b'N', b'I', b'M', 6, 0, 0, 0,
+    0, 0, 0, 0, 0, 0,
+];
+const SAMPLE_STATIC_WEBP: &[u8] = &[
+    b'R', b'I', b'F', b'F', 22, 0, 0, 0, b'W', b'E', b'B', b'P',
+    b'V', b'P', b'8', b'X', 10, 0, 0, 0,
+    0x10, 0, 0, 0, // Alpha only, not animated
+    0x09, 0, 0,
+    0x09, 0, 0,
+];
 
 fn build_pdf_bytes(objects: &[Vec<u8>]) -> Pdf {
     let mut data = b"%PDF-1.7\n".to_vec();
@@ -94,4 +110,26 @@ fn rejects_non_gif_header_and_flate_bomb() {
     let compressed = zlib_compress(&bomb);
     assert!(compressed.len() < 64 * 1024);
     assert_eq!(gif_core::inflate(&compressed), None);
+}
+
+#[test]
+fn reads_animated_webp_attachment_and_skips_static_webp() {
+    let flated_anim = zlib_compress(SAMPLE_ANIM_WEBP);
+    let pdf = build_pdf_bytes(&[
+        b"<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [(motion.webp) 4 0 R (still.webp) 6 0 R] >> >> >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>".to_vec(),
+        b"<< /Type /Filespec /UF (motion.webp) /EF << /UF 5 0 R >> >>".to_vec(),
+        stream_obj("/Filter /FlateDecode /Subtype /image#2Fwebp", &flated_anim),
+        b"<< /Type /Filespec /UF (still.webp) /EF << /UF 7 0 R >> >>".to_vec(),
+        stream_obj("/Subtype /image#2Fwebp", SAMPLE_STATIC_WEBP),
+    ]);
+
+    let entries = gif_core::entries_from_pdf(&pdf, 0);
+    let names: Vec<&str> = entries.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, vec!["motion.webp"]);
+    assert_eq!(gif_core::data(&entries[0].1).as_deref(), Some(SAMPLE_ANIM_WEBP));
+    assert!(gif_core::is_animated_webp(SAMPLE_ANIM_WEBP));
+    assert!(!gif_core::is_animated_webp(SAMPLE_STATIC_WEBP));
+    assert!(!gif_core::is_animated_webp(&SAMPLE_ANIM_WEBP[..30]));
 }
